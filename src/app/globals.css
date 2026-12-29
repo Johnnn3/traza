@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+/*
+ * TRAZA design tokens.
+ * PROVISIONAL: no brand colours have been supplied. Every colour in the product
+ * comes from this block, so replacing these values rebrands the whole app.
+ */
+:root {
+  --canvas: #f3f5f4;
+  --surface: #ffffff;
+  --sunken: #eaefec;
+  --line: #dce3df;
+  --line-strong: #b9c5bf;
+  --ink: #12201c;
+  --ink-2: #485752;
+  --ink-3: #62706b;
+  --primary: #0f4538;
+  --primary-hover: #15594a;
+  --on-primary: #ffffff;
+  --focus: #00805a;
+
+  /* The three stages of a trail. Used for nothing else. */
+  --sale: #00805a;
+  --funding: #3d6bd6;
+  --purchase: #e2592b;
+  --muted-mark: #9aa8a2;
+
+  --good: #0b6b4c;
+  --good-bg: #e2f3ec;
+  --info: #2a4fa8;
+  --info-bg: #e7edfb;
+  --warn: #7f5200;
+  --warn-bg: #fbf0d9;
+  --bad: #a8242f;
+  --bad-bg: #fbe8e8;
+  --note: #485752;
+  --note-bg: #eaefec;
+
+  --shadow-raise: 0 1px 2px rgb(18 32 28 / 0.05);
+  --shadow-float: 0 12px 32px -8px rgb(18 32 28 / 0.22), 0 2px 6px rgb(18 32 28 / 0.06);
+  color-scheme: light;
+}
+.dark {
+  --canvas: #0c1412;
+  --surface: #121b19;
+  --sunken: #1a2623;
+  --line: #263430;
+  --line-strong: #40524c;
+  --ink: #e9f0ed;
+  --ink-2: #aebcb7;
+  --ink-3: #8b9a95;
+  --primary: #c4ebdb;
+  --primary-hover: #dcf5ea;
+  --on-primary: #0c241d;
+  --focus: #4cc79f;
+  --sale: #1f9e7c;
+  --funding: #5b86ea;
+  --purchase: #e0653a;
+  --muted-mark: #5f716a;
+  --good: #7fd8b8;
+  --good-bg: #12352b;
+  --info: #a9c1fa;
+  --info-bg: #1b2a4d;
+  --warn: #eec479;
+  --warn-bg: #382a10;
+  --bad: #f5a3a5;
+  --bad-bg: #42191c;
+  --note: #aebcb7;
+  --note-bg: #1f2c28;
+  --shadow-raise: none;
+  --shadow-float: 0 16px 40px -8px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-hanken), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, monospace;
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-sale: var(--sale);
+  --color-funding: var(--funding);
+  --color-purchase: var(--purchase);
+  --color-muted-mark: var(--muted-mark);
+  --color-good: var(--good);
+  --color-good-bg: var(--good-bg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-bad: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-note: var(--note);
+  --color-note-bg: var(--note-bg);
+  --shadow-raise: var(--shadow-raise);
+  --shadow-float: var(--shadow-float);
+  --radius-control: 8px;
+  --radius-panel: 14px;
+}
+
+@layer base {
+  * { border-color: var(--line); }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-size: 15px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3 { text-wrap: balance; letter-spacing: -0.015em; }
+  p { text-wrap: pretty; }
+  button, [role="button"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  ::selection { background: color-mix(in oklab, var(--sale) 28%, transparent); }
+}
+
+@keyframes overlay-in { from { opacity: 0 } }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(8px) } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px) } }
+@keyframes draw-in { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
+@keyframes pour-in { from { clip-path: inset(0 0 100% 0) } to { clip-path: inset(0) } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+@media print {
+  body * { visibility: hidden; }
+  [data-print-receipt], [data-print-receipt] * { visibility: visible; }
+  [data-print-receipt] { position: absolute; inset: 0 auto auto 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
