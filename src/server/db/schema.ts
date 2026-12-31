@@ -227,6 +227,33 @@ export const trades = pgTable(
 );
 
 /**
+ * The exact transactions wallets were asked to sign. Append-only, and only the
+ * newest one for a trade is accepted back signed. Demo trades never have any.
+ */
+export const tradePreparations = pgTable(
+  "trade_preparations",
+  {
+    id: id(),
+    seq: bigserial("seq", { mode: "bigint" }).notNull(),
+    walletId: uuid("wallet_id").notNull(),
+    environment: environmentEnum("environment").notNull(),
+    tradeId: uuid("trade_id").notNull(),
+    /** Base64, without the wallet's signature. */
+    transaction: text("transaction").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: "trade_preparations_trade_fk",
+      columns: [t.tradeId, t.walletId, t.environment],
+      foreignColumns: [trades.id, trades.walletId, trades.environment],
+    }),
+    index("trade_preparations_trade").on(t.tradeId, t.seq),
+    check("trade_preparations_never_demo", sql`environment <> 'demo'`),
+  ],
+);
+
+/**
  * What each look at Solana concluded about a live sale. Append-only, and a row
  * is added only when the conclusion changes, so retries don't fill the table.
  */

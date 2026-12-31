@@ -33,6 +33,11 @@ describe("wallet sign-in", () => {
     const session = await getSession(browser.cookies.get("traza_session"));
     expect(session).toMatchObject({ address: wallet.address, environment: "live", hasVerifiedWallet: true });
   });
+  it("asks in exactly the form the sign-in standard sets, every time", async () => {
+    // Phantom won't show anything else. A nonce with one odd character locks people out at random.
+    const form = /^localhost:3000 wants you to sign in with your Solana account:\n[1-9A-HJ-NP-Za-km-z]{32,44}\n\n[ -~]+\n\nURI: http:\/\/localhost:3000\nVersion: 1\nChain ID: mainnet\nNonce: [a-zA-Z0-9]{8,}\nIssued At: \S+Z\nExpiration Time: \S+Z$/;
+    for (let i = 0; i < 40; i++) expect((await createSignInChallenge(keypair().address)).message).toMatch(form);
+  });
   it("returns the same user when the wallet signs in again", async () => {
     const wallet = keypair();
     const ids = [];

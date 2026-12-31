@@ -11,9 +11,12 @@ import { currentSession } from "@/server/session";
 export const metadata: Metadata = { title: "Sign in" };
 
 export default async function SignInPage({ searchParams }: PageProps<"/sign-in">) {
-  if (await currentSession()) redirect("/dashboard");
-  const { ended, disconnected } = await searchParams;
+  const [session, { ended, disconnected, wallet }] = await Promise.all([currentSession(), searchParams]);
   const { environments } = config();
+  const live = environments.includes("live");
+  // Someone in the demo may still want to sign in with a wallet. Anyone else signed in has no use for this page.
+  const fromDemo = !!wallet && live && session?.environment === "demo" && !session.hasVerifiedWallet;
+  if (session && !fromDemo) redirect("/dashboard");
   return (
     <main className="mx-auto grid min-h-dvh max-w-6xl items-center gap-x-16 gap-y-12 px-5 py-8 sm:px-8 lg:grid-cols-[minmax(0,1fr)_440px]">
       <div className="max-w-lg">
@@ -23,7 +26,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
         {(ended || disconnected) && (
           <Notice className="mb-6">{disconnected ? "Your wallet disconnected or changed accounts, so we signed you out." : "Your session ended. Sign in again to continue."}</Notice>
         )}
-        <SignIn demo={environments.includes("demo")} live={environments.includes("live")} />
+        <SignIn demo={!fromDemo && environments.includes("demo")} live={live} fromDemo={fromDemo} />
       </div>
       <div className="mx-auto w-full max-w-[440px] lg:mx-0">
         <ReceiptArtifact receipt={SAMPLE_RECEIPT} />

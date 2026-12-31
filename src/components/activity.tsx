@@ -28,7 +28,7 @@ export function ActivityList({ items }: { items: Activity[] }) {
           <li key={a.id} className="relative flex items-center gap-3.5 px-5 py-3 hover:bg-sunken/60">
             <span className={cn("grid size-9 shrink-0 place-items-center rounded-full bg-sunken", color)}><Icon className="size-4.5" aria-hidden /></span>
             <div className="min-w-0 flex-1">
-              <Link href={a.href} className="block truncate font-medium after:absolute after:inset-0">{a.title}</Link>
+              <Link href={a.href} className="block font-medium break-words after:absolute after:inset-0 sm:truncate">{a.title}</Link>
               <p className="text-[13px] text-ink-3"><Time at={a.at} /></p>
               <div className="relative mt-1 flex w-fit gap-1.5 sm:hidden">{!settled && <StatusBadge status={a.status} />}<EvidenceBadge status={a.evidence} /></div>
             </div>

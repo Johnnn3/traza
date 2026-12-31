@@ -29,8 +29,9 @@ function watch(page: Page, name: string, expected: RegExp = /$^/) {
 }
 const shot = async (page: Page, name: string) => {
   if (!shots) return;
-  await page.waitForTimeout(950); // let the entrance animations finish
+  await page.emulateMedia({ reducedMotion: "reduce" }); // Entrance animations end at once.
   await page.screenshot({ path: path.join(shots, `${name}.png`), fullPage: true });
+  await page.emulateMedia({ reducedMotion: null });
 };
 const heading = (page: Page, name: string | RegExp) => page.getByRole("heading", { name }).first().waitFor();
 
@@ -41,6 +42,9 @@ async function demoJourney(browser: Browser) {
   check("protected page redirects to sign-in", page.url().endsWith("/sign-in"));
   await page.getByRole("button", { name: "Start from zero" }).click();
   await heading(page, "Your first Money Trail starts with a sale");
+  const steps = ["Sell a token", "Add funds to your card", "Make a purchase", "Create a receipt"];
+  const listed = await Promise.all(steps.map((name) => page.getByRole("heading", { name }).isVisible()));
+  check("a new dashboard shows the steps ahead, not zeros", listed.every(Boolean) && !(await page.locator("main").innerText()).includes("$"));
   await shot(page, "01-empty");
 
   await page.getByRole("link", { name: "Go to Trade" }).click();
@@ -54,6 +58,7 @@ async function demoJourney(browser: Browser) {
   await shot(page, "03-review-sale");
   await page.getByRole("button", { name: "Confirm demo sale" }).click();
   await heading(page, "Sale complete");
+  await page.getByText("Step 2 of 4").waitFor();
   await shot(page, "04-sale-done");
 
   await page.getByRole("dialog").getByRole("link", { name: "Add funds to card" }).click();
@@ -63,11 +68,15 @@ async function demoJourney(browser: Browser) {
   await shot(page, "05-review-funding");
   await page.getByRole("button", { name: "Confirm demo funding" }).click();
   await heading(page, "$100.00 added to your card");
+  await page.getByText("Step 3 of 4").waitFor();
+  await shot(page, "05-funded");
   await page.getByRole("link", { name: "Go to card" }).click();
 
   await page.getByLabel("Merchant").selectOption("harbor");
   await page.getByRole("button", { name: "Simulate purchase" }).click();
   await heading(page, "Sample purchase approved");
+  await page.getByText("Step 4 of 4").waitFor();
+  check("progress follows the sale, the funding and the purchase", true);
   await page.getByRole("link", { name: "View purchase" }).click();
   await page.getByRole("button", { name: "Simulate refund" }).click();
   await page.getByLabel("Amount").fill("20");
@@ -110,8 +119,15 @@ async function demoJourney(browser: Browser) {
   await page.goto(`${BASE}/dashboard`);
   await page.getByRole("link", { name: "Sold SOL" }).waitFor();
   check("records survive a reload", true);
+  check("progress steps aside once there is a receipt", (await page.getByLabel("Your first Money Trail").count()) === 0);
   await page.goto(`${BASE}/trail/00000000-0000-4000-8000-000000000000`);
   await heading(page, "We couldn't find that page");
+
+  // A cookie whose session is over, as after a day away.
+  const mine = page.context();
+  await mine.addCookies((await mine.cookies()).map((c) => (c.name.endsWith("traza_session") ? { ...c, value: "over" } : c)));
+  await page.goto(`${BASE}/dashboard`);
+  check("a session that ended says so", await page.getByText("Your session ended").isVisible());
 }
 
 /** What reconciliation looks like to someone using the demo. */
@@ -119,11 +135,11 @@ async function reconciliation(browser: Browser) {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 850 } })).newPage();
   watch(page, "reconciliation");
   await page.goto(`${BASE}/sign-in`);
-  check("a demo-only server offers no wallet sign-in", LIVE === BASE || (await page.getByText("Test Wallet").count()) === 0);
+  check("a demo-only server offers no wallet sign-in", LIVE === BASE || (await page.getByRole("heading", { name: "Sign in with a Solana wallet" }).count()) === 0);
   await page.getByRole("button", { name: "Open with activity" }).click();
   await heading(page, "Your Money Trail");
   const strip = page.getByLabel("Wallet balance check");
-  await strip.getByText("not used yet").waitFor();
+  await strip.getByText("haven't used yet").waitFor();
   const before = await strip.innerText();
   await page.goto(`${BASE}/settings`);
   await page.getByRole("button", { name: "Simulate a transfer out" }).click();
@@ -175,6 +191,8 @@ async function walletSignIn(browser: Browser, base: string) {
             version: "1.0.0",
             signMessage: async ({ message }: { message: Uint8Array }) => {
               if (w.__reject) throw Object.assign(new Error("User rejected the request."), { code: 4001 });
+              // Phantom checks a sign-in message against the standard, which allows only letters and digits here.
+              if (!/\nNonce: [a-zA-Z0-9]{8,}\n/.test(new TextDecoder().decode(message))) throw Object.assign(new Error("Invalid formatting"), { code: -32000 });
               return [{ signedMessage: message, signature: new Uint8Array(await w.__sign([...message])) }];
             },
           },
@@ -188,19 +206,45 @@ async function walletSignIn(browser: Browser, base: string) {
   );
   const page = await context.newPage();
   watch(page, "wallet");
+  const sent = await (await page.request.get(`${base}/sign-in`)).text();
+  check("sign-in doesn't say a wallet is missing before it has looked", sent.includes("Looking for your wallet") && !sent.includes("No Solana wallet found"));
+  // Someone who began in the demo can still get to their own wallet.
   await page.goto(`${base}/sign-in`);
+  await page.getByRole("button", { name: "Start from zero" }).click();
+  await heading(page, "Welcome to TRAZA");
+  await page.getByRole("button", { name: /^Environment/ }).click();
+  await page.getByRole("menuitem", { name: /^Live/ }).click();
+  await page.getByText("ends this demo").waitFor();
+  await shot(page, "11-demo-to-wallet");
+  await page.getByRole("link", { name: "Back to the demo" }).click();
+  await heading(page, "Welcome to TRAZA");
+  await page.goto(`${base}/sign-in?wallet=1`);
   await page.evaluate(() => ((window as never as { __reject: boolean }).__reject = true));
   await page.getByRole("button", { name: "Test Wallet" }).click();
-  await page.getByText("You declined the request in your wallet").waitFor();
+  await page.getByText("says the request was declined. Nothing was signed").waitFor();
   await shot(page, "11-sign-in-declined");
   await page.evaluate(() => ((window as never as { __reject: boolean }).__reject = false));
   await page.getByRole("button", { name: "Test Wallet" }).click();
   await page.getByText("Trading and cards aren't connected yet").waitFor();
-  check("wallet signs in to live with zero balances", (await page.getByText("$0.00").count()) === 4 && (await page.getByText("Sample").count()) === 0);
+  check("wallet signs in to an empty live workspace with no made-up figures", !(await page.locator("main").innerText()).includes("$") && (await page.getByText("Sample", { exact: true }).count()) === 0);
   await shot(page, "12-live-dashboard");
   await page.getByRole("link", { name: "Trade", exact: true }).first().click();
   await heading(page, "Trading isn't available yet");
   await shot(page, "13-live-trade");
+  await page.getByRole("link", { name: "Back to Overview" }).click();
+  await heading(page, "Live isn't fully set up yet");
+  const demo = page.getByRole("button", { name: "Try it in the demo" });
+  for (const route of ["card", "card/fund", "receipts", "trail"]) {
+    await page.goto(`${base}/${route}`);
+    await demo.waitFor();
+    check(`live ${route} sends nobody to a page that can't help them`, (await page.locator("main").getByRole("link", { name: /Trade|Sell/ }).count()) === 0);
+  }
+  await demo.click();
+  await page.getByText("You're in the demo").first().waitFor();
+  await page.getByRole("button", { name: /^Environment/ }).click();
+  await page.getByRole("menuitemradio", { name: /^Live/ }).click();
+  await heading(page, "Live isn't fully set up yet");
+  check("the demo and live are one step apart", true);
   await page.evaluate(() => (window as never as { __disconnect: () => void }).__disconnect());
   await page.getByText("Your wallet disconnected or changed accounts").waitFor();
   check("wallet disconnect signs out", page.url().includes("disconnected=1"));
@@ -224,6 +268,29 @@ async function sweep(browser: Browser, width: number, theme: "light" | "dark") {
     await shot(page, `${tag}-${name}`);
   };
   await visit("", "dashboard");
+  // Every stage has to be on screen, with its text inside the panel.
+  const chart = await page.locator("figure").first().evaluate((figure) => {
+    const panel = figure.getBoundingClientRect();
+    const seen = [...figure.querySelectorAll<HTMLElement>(":scope > :not(.sr-only) *")].filter((e) => e.getClientRects().length && e.childElementCount === 0 && e.textContent);
+    return { text: seen.map((e) => e.textContent!.trim()), outside: seen.filter((e) => e.getBoundingClientRect().right > Math.min(panel.right, innerWidth) + 1).map((e) => e.textContent!.trim()) };
+  });
+  const stages = ["Tokens you sold", "USDC you received", "Where it went", "Your card"];
+  check(`${tag} Money Trail shows every stage${chart.outside.length ? ` (cut off: ${chart.outside.join(", ")})` : ""}`, stages.every((s) => chart.text.includes(s)) && chart.outside.length === 0);
+
+  await page.goto(`${BASE}/trade`);
+  const picker = page.getByRole("button", { name: /^Token to sell/ });
+  const beside = width >= 1024;
+  if (!beside) await picker.click();
+  const tokens = (beside ? page.locator("main") : page.getByRole("dialog")).getByRole("listitem").getByRole("button");
+  await tokens.first().waitFor();
+  const rows = await tokens.evaluateAll((all) => all.map((b) => (b as HTMLElement).innerText));
+  check(`${tag} token list shows a price for all ${rows.length} tokens`, rows.length > 1 && rows.every((r) => /\$\d|No price available/.test(r.split("\n").slice(2).join(" "))));
+  await shot(page, `${tag}-token-list`);
+  const symbol = rows[1]!.split("\n")[0]!;
+  await tokens.nth(1).click();
+  if (!beside) check(`${tag} choosing a token returns to the form`, (await page.getByRole("dialog").count()) === 0 && (await picker.innerText()).startsWith(symbol));
+  await page.getByLabel("Amount to sell").fill("1");
+  check(`${tag} form follows the chosen token`, await page.getByText(new RegExp(`You hold [\\d,.]+ ${symbol}$`)).isVisible());
   for (const r of ["trade", "card", "card/fund", "trail", "receipts", "settings"]) await visit(`/${r}`, r.replace("/", "-"));
   await page.goto(`${BASE}/trail`);
   await page.getByRole("tab", { name: "Sale proceeds" }).click();

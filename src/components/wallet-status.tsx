@@ -55,9 +55,9 @@ export function WalletStatus({ check, stale }: { check: Check | null; stale: boo
         {!check ? (
           <p>Your wallet balance hasn&apos;t been compared with your sale proceeds yet.</p>
         ) : ok ? (
-          <p>Your wallet holds <span className="font-semibold">{check.balance}</span> in USDC. <span className="font-semibold">{check.confirmed}</span> of it is attributed to sales and not used yet.</p>
+          <p>Your wallet holds <span className="font-semibold">{check.balance}</span> in USDC. <span className="font-semibold">{check.confirmed}</span> of it is sale proceeds you haven&apos;t used yet.</p>
         ) : (
-          <p><span className="font-semibold">TRAZA can&apos;t confirm your wallet balance.</span> {check.reason && BALANCE_REASON[check.reason]} Until it can, new card funding won&apos;t be attributed to your sales.</p>
+          <p><span className="font-semibold">TRAZA can&apos;t confirm your wallet balance.</span> {check.reason && BALANCE_REASON[check.reason]} Until it can, money you add to your card won&apos;t be linked to your sales.</p>
         )}
         {check?.asOf && <p className="mt-0.5 text-[13px] text-ink-3">{ok ? "Balance" : `Last known balance ${check.balance},`} from <Time at={check.asOf} /></p>}
       </div>

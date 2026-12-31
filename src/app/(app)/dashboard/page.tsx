@@ -1,14 +1,17 @@
-import { ArrowRight, Spline } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ActivityList } from "@/components/activity";
-import { LoadHistoryButton, SwitchToDemoButton } from "@/components/demo-tools";
+import { LoadHistoryButton } from "@/components/demo-tools";
 import { FlowChart } from "@/components/flow/flow-chart";
+import { JourneyPanel, JourneyStrip } from "@/components/journey";
+import { ConnectionStatus } from "@/components/not-connected";
 import { ProceedsBar } from "@/components/proceeds-bar";
 import { Button } from "@/components/ui/button";
-import { EmptyState, Notice, PageHeader, Panel, PanelHeader } from "@/components/ui/panel";
+import { PageHeader, Panel, PanelHeader } from "@/components/ui/panel";
 import { WalletStatus } from "@/components/wallet-status";
 import { ENVIRONMENT_LABEL } from "@/lib/evidence";
+import { currentStep } from "@/lib/journey";
 import { shortAddress } from "@/lib/labels";
 import { formatUsd } from "@/lib/money";
 import { overviewFlow } from "@/lib/trail-flow";
@@ -25,58 +28,55 @@ export default async function DashboardPage() {
   const scope = scopeOf(session);
   const [s, activity, lots, trails] = await Promise.all([getSummary(scope), getActivity(scope, 8), listSaleLots(scope), listTrails(scope, 200)]);
   const check = s.sales.count ? await getWalletCheck(scope, s.sales.unused) : null;
-  const connected = isConnected(session.environment).trading;
+  const { trading, cards } = isConnected(session.environment);
   const empty = activity.length === 0;
+  const step = trading && cards ? currentStep(s) : null;
   const receiptReady = trails.find((t) => t.netAttributedMicro > 0n && t.attribution !== "pending" && !t.receipt);
-  const next =
-    s.sales.count === 0
-      ? { href: "/trade", label: "Sell a token" }
-      : s.fundings.count === 0
-        ? { href: "/card/fund", label: "Add funds to card" }
-        : receiptReady
-          ? { href: `/trail/${receiptReady.id}`, label: "Create a receipt" }
-          : { href: "/trade", label: "Sell a token" };
+  const next = receiptReady ? { href: `/trail/${receiptReady.id}`, label: "Create a receipt" } : { href: "/trade", label: "Sell a token" };
 
   const stats = [
-    { label: "Total sale proceeds", value: formatUsd(s.sales.net), note: s.sales.count === 1 ? "From 1 sale" : `From ${s.sales.count} sales` },
+    { label: "Sale proceeds", value: formatUsd(s.sales.net), note: `USDC you received from ${s.sales.count === 1 ? "1 sale" : `${s.sales.count} sales`}` },
     // Recorded as unused isn't enough. The wallet has to have been seen holding it.
     s.sales.count === 0
-      ? { label: "Available attributed proceeds", value: formatUsd(0n), note: "Not used to fund a card yet" }
+      ? { label: "Not used yet", value: formatUsd(0n), note: "Proceeds ready to add to your card" }
       : check?.confirmedMicro != null
-        ? { label: "Available attributed proceeds", value: formatUsd(check.confirmedMicro), note: "Not used yet, and still in your wallet" }
-        : { label: "Available attributed proceeds", value: "Not confirmed", note: `${formatUsd(s.sales.unused)} recorded as unused` },
-    { label: "Total card funding", value: formatUsd(s.fundings.net), note: s.fundings.count === 1 ? "1 card load" : `${s.fundings.count} card loads` },
+        ? { label: "Not used yet", value: formatUsd(check.confirmedMicro), note: "Still in your wallet, ready for your card" }
+        : { label: "Not used yet", value: "Not confirmed", note: `${formatUsd(s.sales.unused)} in TRAZA's records` },
+    { label: "Added to your card", value: formatUsd(s.fundings.net), note: s.fundings.count === 1 ? "Added once" : `Added ${s.fundings.count} times` },
     {
-      label: "Total purchases",
+      label: "Spent with your card",
       value: formatUsd(s.purchases.usd),
       note: [s.purchases.returnedUsd ? `${formatUsd(s.purchases.returnedUsd)} returned` : null, s.purchases.withoutUsd ? `${s.purchases.withoutUsd} without a USD figure` : null].filter(Boolean).join(", ") || (s.purchases.count === 1 ? "1 purchase" : `${s.purchases.count} purchases`),
     },
-    { label: "Money Trails", value: `${s.trails}`, note: "One for each settled purchase" },
-    { label: "Receipts", value: `${s.receipts.count}`, note: s.receipts.published ? `${s.receipts.published} public` : "None public" },
+    { label: "Money Trails", value: `${s.trails}`, note: "One for each completed purchase" },
+    { label: "Receipts", value: `${s.receipts.count}`, note: s.receipts.published ? `${s.receipts.published} public` : s.receipts.count ? "All private" : "None yet" },
   ];
 
   return (
     <>
       <PageHeader
-        title="Welcome back"
-        description={`Wallet ${shortAddress(session.address)} is connected in ${ENVIRONMENT_LABEL[session.environment]}.`}
-        action={connected ? <Button asChild><Link href={next.href}>{next.label} <ArrowRight aria-hidden /></Link></Button> : config().environments.includes("demo") ? <SwitchToDemoButton /> : undefined}
+        title={empty ? "Welcome to TRAZA" : "Overview"}
+        description={session.environment === "demo" ? "You're using a sample wallet, so nothing here is real money." : `Signed in to ${ENVIRONMENT_LABEL[session.environment]} with wallet ${shortAddress(session.address)}.`}
+        action={trading && !step ? <Button asChild><Link href={next.href}>{next.label} <ArrowRight aria-hidden /></Link></Button> : undefined}
       />
-      {!connected && (
-        <Notice tone="info" className="mb-5">Your wallet is signed in. Trading and cards aren&apos;t connected yet, so this workspace is empty for now.</Notice>
-      )}
+      {!(trading && cards) && <ConnectionStatus environment={ENVIRONMENT_LABEL[session.environment]} trading={trading} cards={cards} demo={config().environments.includes("demo")} />}
+      {step && !empty && <JourneyStrip step={step} receiptHref={receiptReady && `/trail/${receiptReady.id}`} />}
+      {step && empty && <JourneyPanel footer={session.environment === "demo" ? <><p>Just looking? Fill this demo with a week of sample activity.</p><LoadHistoryButton /></> : undefined} />}
 
-      <Panel className="mb-5 overflow-hidden">
-        <dl className="-mr-px -mb-px grid grid-cols-2 lg:grid-cols-3">
-          {stats.map((x) => (
-            <div key={x.label} className="border-r border-b px-5 py-4">
-              <dt className="text-sm text-ink-2">{x.label}</dt>
-              <dd className="mt-0.5 text-2xl font-bold tracking-[-0.02em] sm:text-[28px]">{x.value}</dd>
-              <dd className="text-[13px] text-ink-3">{x.note}</dd>
-            </div>
-          ))}
-        </dl>
-      </Panel>
+      {/* Six zeros explain nothing, so the figures wait for something to count. */}
+      {!empty && (
+        <Panel className="mb-5 overflow-hidden">
+          <dl className="-mr-px -mb-px grid grid-cols-2 lg:grid-cols-3">
+            {stats.map((x) => (
+              <div key={x.label} className="border-r border-b px-5 py-4">
+                <dt className="text-sm text-ink-2">{x.label}</dt>
+                <dd className="mt-0.5 text-2xl font-bold tracking-[-0.02em] sm:text-[28px]">{x.value}</dd>
+                <dd className="text-[13px] text-ink-3">{x.note}</dd>
+              </div>
+            ))}
+          </dl>
+        </Panel>
+      )}
 
       {s.sales.count > 0 && (
         <WalletStatus
@@ -85,30 +85,16 @@ export default async function DashboardPage() {
         />
       )}
 
-      {empty ? (
-        <Panel>
-          <EmptyState
-            icon={<Spline />}
-            title="Your first Money Trail starts with a sale"
-            action={
-              <>
-                {connected && <Button asChild><Link href="/trade">Go to Trade</Link></Button>}
-                {session.environment === "demo" && <LoadHistoryButton />}
-              </>
-            }
-          >
-            Sell a token for USDC, add the proceeds to your card, then make a purchase. TRAZA links the three and lets you share the result as a receipt.
-          </EmptyState>
-        </Panel>
-      ) : (
+      {!empty && (
         <div className="space-y-5">
           {s.sales.count > 0 && (
             <Panel>
-              <PanelHeader title="Your Money Trail" description="Where your sale proceeds went. Wider bands mean more USDC." action={<Button asChild variant="secondary" size="sm"><Link href="/trail">View all trails</Link></Button>} />
-              <FlowChart {...overviewFlow(lots, trails, s.sales)} label="Attributed by accounting rules, earliest sale first. This isn't physical tracing of USDC." />
+              <PanelHeader title="Your Money Trail" description="Where the USDC from your token sales went." action={<Button asChild variant="secondary" size="sm"><Link href="/trail">View all trails</Link></Button>} />
+              <FlowChart {...overviewFlow(lots, trails, s.sales)} label="Attributed by an accounting rule: your earliest sale counts as used first. This isn't physical tracing of USDC." />
               <div className="border-t px-5 py-4">
-                <h3 className="mb-3 text-sm font-semibold">All {formatUsd(s.sales.net)} in sale proceeds, right now</h3>
+                <h3 className="mb-3 text-sm font-semibold">Where all {formatUsd(s.sales.net)} is right now</h3>
                 <ProceedsBar
+                  explained
                   total={s.sales.net}
                   buckets={{
                     availableMicro: s.sales.unused,
@@ -126,7 +112,7 @@ export default async function DashboardPage() {
             </Panel>
           )}
           <Panel className="overflow-hidden">
-            <PanelHeader title="Recent activity" description="Select an evidence label to see what it means." />
+            <PanelHeader title="Recent activity" description="Each label shows how TRAZA knows about an event. Select one to see what it means." />
             <ActivityList items={activity} />
           </Panel>
         </div>

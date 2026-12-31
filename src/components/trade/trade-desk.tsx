@@ -1,20 +1,20 @@
 "use client";
-import { Check, Search, X } from "lucide-react";
+import { Check, ChevronDown, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EvidenceBadge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, inputClass } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { Notice, Panel, Row, Rows } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/tabs";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { EvidenceStatus } from "@/lib/evidence";
 import { formatUnits, formatUsd, mulDiv, parseMicro, parseUnits, unitsToDecimal } from "@/lib/money";
+import { priceText, TokenList, worth, type DeskToken } from "./token-list";
 
-export type DeskToken = { mint: string; symbol: string; name: string; decimals: number; description: string | null; pricePico: string | null; held: string };
 type Trade = {
   id: string;
   side: "sell" | "buy";
@@ -30,25 +30,24 @@ type Trade = {
   evidence: EvidenceStatus;
 };
 
-const priceText = (pico: string | null) => {
-  if (!pico) return "No price";
-  const v = BigInt(pico);
-  return `$${formatUnits(v, 12, v >= 10n ** 11n ? { min: 2, max: 2 } : { max: 8 })}`;
+/** Most valuable holding first, since that's what someone is most likely to sell. */
+const byWorth = (tokens: DeskToken[]) => {
+  const total = (t: DeskToken) => worth(BigInt(t.held), t) ?? 0n;
+  return [...tokens].sort((a, b) => (total(a) === total(b) ? a.symbol.localeCompare(b.symbol) : total(a) < total(b) ? 1 : -1));
 };
-const value = (amount: bigint, t: DeskToken) => (t.pricePico ? mulDiv(amount, BigInt(t.pricePico), 10n ** BigInt(t.decimals) * 1_000_000n) : null);
 
-export function TradeDesk({ tokens: initial, usdcMicro, isDemo }: { tokens: DeskToken[]; usdcMicro: string; isDemo: boolean }) {
+export function TradeDesk({ tokens: unsorted, usdcMicro, isDemo }: { tokens: DeskToken[]; usdcMicro: string; isDemo: boolean }) {
   const router = useRouter();
-  const [query, setQuery] = useState("");
-  const [mint, setMint] = useState(() => (initial.find((t) => BigInt(t.held) > 0n) ?? initial[0])?.mint);
+  const tokens = useMemo(() => byWorth(unsorted), [unsorted]);
+  const [mint, setMint] = useState(tokens[0]?.mint);
+  const [picking, setPicking] = useState(false);
   const [side, setSide] = useState<"sell" | "buy">("sell");
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [trade, setTrade] = useState<Trade | null>(null);
 
-  const shown = initial.filter((t) => `${t.symbol} ${t.name} ${t.mint}`.toLowerCase().includes(query.trim().toLowerCase()));
-  const token = initial.find((t) => t.mint === mint);
+  const token = tokens.find((t) => t.mint === mint);
   // Selling is entered in tokens, buying in USDC.
   const parsed = token ? (side === "sell" ? parseUnits(text, token.decimals) : parseMicro(text)) : null;
   const tokenAmount = useMemo(() => {
@@ -56,7 +55,7 @@ export function TradeDesk({ tokens: initial, usdcMicro, isDemo }: { tokens: Desk
     if (side === "sell") return parsed;
     return token.pricePico ? mulDiv(parsed, 10n ** BigInt(token.decimals) * 1_000_000n, BigInt(token.pricePico)) : null;
   }, [token, parsed, side]);
-  const estimate = token && tokenAmount ? (side === "sell" ? value(tokenAmount, token) : tokenAmount) : null;
+  const estimate = token && tokenAmount ? (side === "sell" ? worth(tokenAmount, token) : tokenAmount) : null;
 
   const review = async () => {
     if (!token) return;
@@ -72,47 +71,45 @@ export function TradeDesk({ tokens: initial, usdcMicro, isDemo }: { tokens: Desk
     }
   };
 
+  const select = (next: string) => {
+    setMint(next);
+    setPicking(false);
+    setText("");
+    setError(null);
+  };
+  const list = <TokenList tokens={tokens} selected={mint} onSelect={select} isDemo={isDemo} />;
+
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
-      <Panel className="order-2 overflow-hidden lg:order-1">
-        <div className="relative p-4">
-          <Search className="pointer-events-none absolute top-1/2 left-7 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name, symbol or mint" aria-label="Search tokens" className={cn(inputClass, "pl-10")} />
-        </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 border-y bg-sunken/60 px-5 py-2 text-[13px] font-semibold text-ink-2 sm:grid-cols-[minmax(0,1.4fr)_1fr_1fr]">
-          <span>Token</span>
-          <span className="hidden text-right sm:block">{isDemo ? "Sample price" : "Price"}</span>
-          <span className="text-right">You hold</span>
-        </div>
-        <ul className="divide-y">
-          {shown.map((t) => {
-            const held = BigInt(t.held);
-            const worth = value(held, t);
-            return (
-              <li key={t.mint}>
-                <button
-                  type="button"
-                  aria-pressed={t.mint === mint}
-                  onClick={() => { setMint(t.mint); setText(""); setError(null); }}
-                  className={cn("grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-5 py-3 text-left hover:bg-sunken/60 focus-visible:-outline-offset-2 sm:grid-cols-[minmax(0,1.4fr)_1fr_1fr]", t.mint === mint && "bg-sunken shadow-[inset_3px_0_0_var(--sale)]")}
-                >
-                  <span className="min-w-0"><span className="block font-semibold">{t.symbol}</span><span className="block truncate text-[13px] text-ink-2">{t.name}</span></span>
-                  <span className="hidden text-right sm:block">{priceText(t.pricePico)}</span>
-                  <span className="text-right"><span className="block font-medium">{formatUnits(held, t.decimals, { max: 4 })}</span>{worth !== null && <span className="block text-[13px] text-ink-3">{formatUsd(worth)}</span>}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        {shown.length === 0 && <p className="px-5 py-10 text-center text-sm text-ink-2">No tokens match &ldquo;{query}&rdquo;. Try a symbol such as SOL.</p>}
-      </Panel>
+      <Panel className="hidden overflow-hidden lg:block">{list}</Panel>
 
       {token && (
-        <Panel className="order-1 p-5 lg:sticky lg:top-21 lg:order-2">
+        <Panel className="p-5 lg:sticky lg:top-21">
           <Segmented label="Trade side" value={side} onChange={(v) => { setSide(v); setText(""); setError(null); }} options={[{ value: "sell", label: "Sell" }, { value: "buy", label: "Buy" }]} />
-          <div className="my-5">
+          <div className="my-5 hidden lg:block">
             <h2 className="text-lg font-bold">{side === "sell" ? "Sell" : "Buy"} {token.symbol}</h2>
-            <p className="text-sm text-ink-2">{token.description} {priceText(token.pricePico)} each{isDemo && " (sample price)"}.</p>
+            <p className="text-sm text-ink-2">{token.description} {priceText(token.pricePico)}{token.pricePico && ` each${isDemo ? " (sample price)" : ""}`}.</p>
+          </div>
+          {/* There's no room for the list beside the form, so the chosen token opens it. */}
+          <div className="my-5 lg:hidden">
+            <p className="mb-1.5 text-sm font-semibold" id="token-label">{side === "sell" ? "Token to sell" : "Token to buy"}</p>
+            <button
+              type="button"
+              id="token-choice"
+              aria-haspopup="dialog"
+              aria-labelledby="token-label token-choice"
+              onClick={() => setPicking(true)}
+              className="flex w-full items-center justify-between gap-3 rounded-control border border-line-strong px-4 py-3 text-left hover:bg-sunken"
+            >
+              <span className="min-w-0">
+                <span className="block truncate font-semibold">{token.symbol} <span className="font-normal text-ink-2">{token.name}</span></span>
+                <span className="block text-[13px] text-ink-2">{priceText(token.pricePico)}{token.pricePico && ` each${isDemo ? " (sample price)" : ""}`}</span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1 text-sm font-semibold">Change <ChevronDown className="size-4" aria-hidden /></span>
+            </button>
+            <Dialog open={picking} onOpenChange={setPicking} title="Choose a token">
+              <div className="-mx-5 -mb-5 sm:-mx-6 sm:-mb-6">{list}</div>
+            </Dialog>
           </div>
           <form noValidate onSubmit={(e) => { e.preventDefault(); void review(); }}>
             <Field
@@ -151,6 +148,7 @@ const STEPS = [
 const ORDER = ["quoted", "signed", "submitted", "confirmed", "finalized"];
 
 function TradeDialog({ initial, token, isDemo, onClose }: { initial: Trade; token: DeskToken; isDemo: boolean; onClose: () => void }) {
+  const router = useRouter();
   const [trade, setTrade] = useState(initial);
   const [simulate, setSimulate] = useState<"success" | "fail">("success");
   const [busy, setBusy] = useState(false);
@@ -182,6 +180,11 @@ function TradeDialog({ initial, token, isDemo, onClose }: { initial: Trade; toke
     }, 700);
     return () => clearInterval(timer);
   }, [running, trade.id]);
+
+  // The result changes the rest of the page too, even while this window is still open.
+  useEffect(() => {
+    if (trade.status === "finalized") router.refresh();
+  }, [trade.status, router]);
 
   const close = useCallback(() => {
     if (reviewing) void api(`/api/trades/${trade.id}/cancel`).catch(() => {});

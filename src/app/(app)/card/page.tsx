@@ -5,11 +5,13 @@ import { ActivityList } from "@/components/activity";
 import { CardDetailsNote, FreezeButton, SimulatePurchase } from "@/components/card/card-actions";
 import { CardVisual } from "@/components/card/card-visual";
 import { FundingList } from "@/components/funding-list";
+import { JourneyStrip } from "@/components/journey";
 import { NotConnected } from "@/components/not-connected";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Notice, PageHeader, Panel, Row, Rows } from "@/components/ui/panel";
 import { Tabs } from "@/components/ui/tabs";
 import { Time } from "@/components/ui/time";
+import { currentStep } from "@/lib/journey";
 import { formatUsd } from "@/lib/money";
 import { findCard } from "@/server/cards/service";
 import { config } from "@/server/config";
@@ -25,7 +27,8 @@ export default async function CardPage() {
   const session = await requireSession();
   const scope = scopeOf(session);
   const card = await findCard(scope);
-  if (!isConnected(session.environment).cards || !card) {
+  const connected = isConnected(session.environment);
+  if (!connected.cards || !card) {
     return <><PageHeader title="My Card" /><NotConnected what="Your virtual card" demo={config().environments.includes("demo")} /></>;
   }
   const [activity, fundings, summary] = await Promise.all([getActivity(scope, 100), listFundings(scope), getSummary(scope)]);
@@ -35,6 +38,12 @@ export default async function CardPage() {
   return (
     <>
       <PageHeader title="My Card" action={<Button asChild><Link href="/card/fund"><Plus aria-hidden /> Add funds</Link></Button>} />
+      {connected.trading && (
+        <JourneyStrip
+          step={currentStep(summary)}
+          hints={{ 2: "Select Add funds to move sale proceeds to this card.", 3: isDemo ? "Use “Simulate a purchase” on this page." : "Pay with this card. The purchase appears here once the card provider reports it." }}
+        />
+      )}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
         <div className="space-y-5">
           <CardVisual last4={card.last4} status={card.status} isDemo={isDemo} />

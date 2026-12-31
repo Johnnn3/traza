@@ -1,5 +1,5 @@
 "use client";
-import { Bell, ChevronDown, LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
+import { ArrowRight, Bell, ChevronDown, LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -18,7 +18,7 @@ const itemClass = "flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py
 const menuClass = "z-50 min-w-60 rounded-xl border bg-surface p-1.5 shadow-float";
 const trigger = "relative flex h-9 items-center gap-2 rounded-control px-2.5 text-sm font-semibold hover:bg-sunken after:absolute after:-inset-1";
 
-export type EnvironmentOption = { value: Environment; enabled: boolean; reason: string | null };
+export type EnvironmentOption = { value: Environment; enabled: boolean; reason: string | null; /** Where to go to be able to use it. */ href?: string };
 
 export function EnvironmentMenu({ current, options }: { current: Environment; options: EnvironmentOption[] }) {
   const router = useRouter();
@@ -42,15 +42,22 @@ export function EnvironmentMenu({ current, options }: { current: Environment; op
         <M.Content align="start" sideOffset={6} className={cn(menuClass, "w-72")}>
           <M.Label className="px-2.5 pt-1.5 pb-1 text-[13px] text-ink-3">Records never mix between environments</M.Label>
           <M.RadioGroup value={current} onValueChange={(v) => change(v as Environment)}>
-            {options.map((o) => (
-              <M.RadioItem key={o.value} value={o.value} disabled={!o.enabled} className={cn(itemClass, "items-start")}>
-                <span className="mt-1 grid size-3.5 shrink-0 place-items-center rounded-full border border-line-strong"><M.ItemIndicator className="size-2 rounded-full bg-ink" /></span>
-                <span>
+            {options.map((o) => {
+              const text = (
+                <span className="flex-1">
                   <span className="block font-semibold">{ENVIRONMENT_LABEL[o.value]}</span>
                   {o.reason && <span className="block text-[13px] text-ink-2">{o.reason}</span>}
                 </span>
-              </M.RadioItem>
-            ))}
+              );
+              const circle = "mt-1 grid size-3.5 shrink-0 place-items-center rounded-full border border-line-strong";
+              return o.href ? (
+                <M.Item key={o.value} asChild><Link href={o.href} className={cn(itemClass, "items-start")}><span className={circle} aria-hidden />{text}<ArrowRight className="mt-0.5" aria-hidden /></Link></M.Item>
+              ) : (
+                <M.RadioItem key={o.value} value={o.value} disabled={!o.enabled} className={cn(itemClass, "items-start")}>
+                  <span className={circle}><M.ItemIndicator className="size-2 rounded-full bg-ink" /></span>{text}
+                </M.RadioItem>
+              );
+            })}
           </M.RadioGroup>
         </M.Content>
       </M.Portal>

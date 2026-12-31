@@ -16,11 +16,34 @@
 | A session outliving an account change | A new sign-in in the same browser revokes the old session on the server |
 | Claiming money that has gone | A card funding is attributed to sales only after a successful check of the wallet's real balance |
 | A fake sale | A live sale needs a recognised, signed, finalized swap on Solana. Token and USDC movements alone don't count |
+| Signing something other than the order | TRAZA checks a provider's transaction before the wallet sees it, and refuses it if the check can't be completed. See [below](#transactions-a-wallet-signs) |
+| A transaction changed after TRAZA checked it | Only the wallet's valid signature over the exact prepared message is accepted |
 | Calls to the jobs endpoint | A 32-character secret, compared in constant time. Without one, the endpoint answers 404 |
 | Double spending proceeds | Wallet row lock, idempotency keys, bucket constraints |
 | Tampering with history | Append-only triggers on ledger, audit log, refunds, reversals and reconciliation evidence |
 | Script injection | Content Security Policy with a fresh nonce per request |
 | Leaking details | Errors show a reference. Logs hold the error type and stack location, not the message. Alerts hold record ids and codes |
+
+## Transactions a wallet signs
+
+No connected provider asks for a signature yet. These checks are in place for the first one that does.
+
+**Before the wallet is asked**, TRAZA refuses a transaction unless:
+
+- the wallet pays the network fee, and no other signature is missing;
+- every instruction is one a sale needs. Approvals and changes of account owner are refused;
+- a simulation on TRAZA's own Solana connection ends in the ordered sale: the right token and amount, and at least the minimum USDC, paid to this wallet;
+- the sale costs the wallet no more than 0.02 SOL in fees and account deposits.
+
+TRAZA then stores the transaction, and the record can't be changed. **When it comes back signed**, the message must match the stored one byte for byte and the signature must be the wallet's. Otherwise nothing is sent.
+
+Refusals are written to the audit log. If the provider built the wrong transaction, operators are alerted too.
+
+What this doesn't cover:
+
+- **The simulation shows what would happen now.** Between signing and landing, only the swap program enforces the minimum.
+- **Purchases.** There are no checks for them, so TRAZA refuses to offer one for signing.
+- **Wallets that add their own checks**, as Phantom can. The message is no longer the prepared one, so TRAZA refuses it and says why.
 
 ## Receipts
 
@@ -37,8 +60,8 @@ Private keys, recovery phrases, full card numbers, CVVs and one-time codes. The 
 1. **Rate limiting by visitor needs a trusted proxy.** Without `TRUST_PROXY=true`, all signed-out visitors share one allowance, so one person could block sign-in for others.
 2. **Database roles.** By default the app connects as the schema owner, which could disable the triggers. Set up two roles, as described [below](#database-roles).
 3. **No independent review.** The code hasn't had a security audit or penetration test.
-4. **Hardware wallets.** They may be unable to sign in, because TRAZA accepts only a signature over its exact message. See [Supported wallets](ARCHITECTURE.md#supported-wallets). Verification isn't weakened for them.
-5. **Session management.** Users can sign out of the current session only. Wallet changes are noticed by the open page, so a session with no page open lasts until it expires, at most 24 hours.
+4. **Hardware wallets.** They may be unable to sign in, because TRAZA accepts only a signature over its exact message. No device has been tested. See [Supported wallets](ARCHITECTURE.md#supported-wallets). Verification isn't weakened for them.
+5. **Session management.** Users can sign out of the current session only. Wallet changes are noticed only by an open page. Removing TRAZA in the wallet while no page is open [isn't noticed at all](WALLET_TESTING.md#a-limit-we-accept), so that session lasts until it expires, at most 24 hours.
 6. **Data retention.** Demo workspaces, sessions and audit logs are kept forever. Set a policy that covers privacy law and the append-only design.
 7. **CDN.** Public receipts send `no-store`. If you add a CDN, make sure it respects that, or purge on unpublish.
 8. **Dependencies.** The project uses `embedded-postgres`, a beta release, for development and tests only. Never use it in production.

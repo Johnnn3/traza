@@ -58,6 +58,8 @@ export class FakeChain {
   override: (method: string, params: unknown[]) => Response | Answer | Error | undefined = () => undefined;
   /** How far behind the present the node's newest block is. */
   lagSeconds = 0;
+  /** What a base64 transaction would do. */
+  simulate: (transaction: string) => unknown = () => { throw new Error("This test didn't expect a simulation"); };
 
   readonly fetch = async (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const { method, params } = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
@@ -78,6 +80,8 @@ export class FakeChain {
         return { result: MAINNET_GENESIS };
       case "getTransaction":
         return { result: this.transactions.get(target) ?? null };
+      case "simulateTransaction":
+        return { result: { context: { slot: this.slot }, value: this.simulate(target) } };
       case "getBlockTime":
         return { result: Math.floor(Date.now() / 1000) - this.lagSeconds };
       case "getTokenAccountsByOwner": {

@@ -67,3 +67,9 @@ export const isRejection = (e: unknown) => {
 };
 
 export const WALLET_KEY = "traza.wallet";
+
+/** Wallets TRAZA can point someone to who has none here. Each can open a site in its own phone app, through the link its documentation gives. */
+export const SUGGESTED_WALLETS = [
+  { name: "Phantom", download: "https://phantom.com/download", open: (url: string, site: string) => `https://phantom.com/ul/browse/${encodeURIComponent(url)}?ref=${encodeURIComponent(site)}` },
+  { name: "Solflare", download: "https://www.solflare.com/download/", open: (url: string, site: string) => `https://solflare.com/ul/v1/browse/${encodeURIComponent(url)}?ref=${encodeURIComponent(site)}` },
+] as const;

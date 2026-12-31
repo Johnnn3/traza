@@ -92,6 +92,19 @@ type Commitment = "confirmed" | "finalized";
 export const getTransaction = (signature: string, commitment: Commitment): Promise<unknown> =>
   call("getTransaction", [signature, { commitment, encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }], z.unknown());
 
+/**
+ * What a transaction would do if it ran now, without sending it. Signatures
+ * aren't checked and the blockhash is replaced, so it works before signing.
+ */
+export const simulateTransaction = async (transaction: string): Promise<unknown> =>
+  (
+    await call(
+      "simulateTransaction",
+      [transaction, { encoding: "base64", commitment: "confirmed", sigVerify: false, replaceRecentBlockhash: true, innerInstructions: true }],
+      z.object({ value: z.unknown() }),
+    )
+  ).value;
+
 const amount = z.string().regex(/^\d+$/).transform(BigInt);
 
 const tokenAccounts = z.object({

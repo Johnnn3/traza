@@ -28,8 +28,8 @@ export function overviewFlow(lots: Lot[], trails: Trail[], s: Summary["sales"]) 
   const kept = (nodes: FlowNode[]) => nodes.filter((n) => n.value > 0n);
 
   const uses = kept([
-    node("card", "Card funding", onCard, "funding", "/card"),
-    node("fees", "Funding fees", s.fees, "muted"),
+    node("card", "Added to card", onCard, "funding", "/card"),
+    node("fees", "Fees", s.fees, "muted"),
     node("reused", "Reused for trades", s.redeployed, "muted", "/trade"),
     node("left-wallet", "Left the wallet", s.withdrawn, "muted", "/trail"),
     node("reserved", "Reserved", s.reserved, "muted"),
@@ -43,10 +43,10 @@ export function overviewFlow(lots: Lot[], trails: Trail[], s: Summary["sales"]) 
     node("left", "Left on card", s.allocated, "funding", "/card"),
   ]);
   const columns: FlowColumn[] = [
-    { title: "Token sales", nodes: tokens.map(([name, v], i) => node(`t${i}`, name, v, "sale", "/trail")) },
-    { title: "USDC proceeds", nodes: [node("usdc", "Sale proceeds", s.net, "sale")] },
-    { title: "Card funding", nodes: uses },
-    ...(ends.length ? [{ title: "Purchases", nodes: ends }] : []),
+    { title: "Tokens you sold", nodes: tokens.map(([name, v], i) => node(`t${i}`, name, v, "sale", "/trail")) },
+    { title: "USDC you received", nodes: [node("usdc", "Sale proceeds", s.net, "sale")] },
+    { title: "Where it went", nodes: uses },
+    ...(ends.length ? [{ title: "Your card", nodes: ends }] : []),
   ];
   const endTitle: Record<string, (v: string) => string> = {
     left: (v) => `${v} attributed to sales and still on the card`,

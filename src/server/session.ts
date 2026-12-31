@@ -10,6 +10,7 @@ export const currentSession = cache(async () => getSession((await cookies()).get
 /** For pages. API routes authenticate through `route()`. */
 export async function requireSession() {
   const session = await currentSession();
-  if (!session) redirect("/sign-in");
-  return session;
+  if (session) return session;
+  // A cookie without a session is one that ended: it expired, or the server revoked it.
+  redirect((await cookies()).has(sessionCookie()) ? "/sign-in?ended=1" : "/sign-in");
 }

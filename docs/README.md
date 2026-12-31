@@ -2,13 +2,16 @@
 
 How to install, configure, test and explore TRAZA. For what it is and why, see the [project README](../README.md).
 
-Phase 1 runs end to end in a **Demo** environment with sample data, and only Demo is switched on by default. Wallet sign-in is real but belongs to Live, so it appears once you enable Live. Live trading and cards aren't connected: they need Vibed's private APIs.
+Phase 1 runs end to end in a **Demo** environment with sample data, and only Demo is switched on by default. Wallet sign-in is real but belongs to Live, so it appears once you enable Live. Live trading and cards aren't connected: that needs a Vibed account, keys and the work listed in the [mapping](VIBED_INTEGRATION.md).
 
 | Document | Covers |
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the code is organised and why |
 | [MONEY_TRAIL.md](MONEY_TRAIL.md) | Accounting rules and assumptions |
-| [INTEGRATION_READINESS.md](INTEGRATION_READINESS.md) | What Vibed integration needs |
+| [INTEGRATION_READINESS.md](INTEGRATION_READINESS.md) | What is ready for an integration, and what remains |
+| [VIBED_INTEGRATION.md](VIBED_INTEGRATION.md) | How Vibed's documented APIs fit, and open questions |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Hosting, Solana RPC, the worker and monitoring |
+| [WALLET_TESTING.md](WALLET_TESTING.md) | Results with real wallets, and what is untested |
 | [SECURITY.md](SECURITY.md) | Security model and remaining limitations |
 
 ## Run it locally
@@ -57,7 +60,7 @@ Without any of these, unfinished operations move on only while someone has the a
 
 ## Database
 
-- `npm run db:migrate` applies the migrations in `drizzle/`, in order. A complete database has 29 tables. In production, run it with a separate role: see [Database roles](SECURITY.md#database-roles).
+- `npm run db:migrate` applies the migrations in `drizzle/`, in order. A complete database has 30 tables. In production, run it with a separate role: see [Database roles](SECURITY.md#database-roles).
 - `npm run db:generate` creates a migration after you change `src/server/db/schema.ts`.
 - `npm run db:seed` writes to the Demo environment only. Demo visitors get their own workspace, so the app works without it.
 

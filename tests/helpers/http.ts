@@ -31,5 +31,5 @@ export class Browser {
 export function keypair() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
-  return { address: bs58.encode(raw), sign: (message: string, key: KeyObject = privateKey) => bs58.encode(sign(null, Buffer.from(message), key)) };
+  return { address: bs58.encode(raw), privateKey, sign: (message: string, key: KeyObject = privateKey) => bs58.encode(sign(null, Buffer.from(message), key)) };
 }

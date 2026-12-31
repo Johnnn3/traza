@@ -7,12 +7,12 @@ src/app                 Pages and API routes. No business rules.
 src/components          Interface. ESLint blocks runtime imports from src/server.
 src/lib                 Shared, dependency-free: money, evidence, diagram geometry
 src/server/auth         Sign-in challenges, signature checks, sessions
-src/server/trading      Trading provider interface and trade lifecycle
+src/server/trading      Trading provider interface, trade lifecycle, checks on what a wallet signs
 src/server/cards        Cards provider interface and funding lifecycle
 src/server/payments     Normalised payment events, applied exactly once
 src/server/money-trail  Ledger, allocation engine, read queries
 src/server/receipts     Receipt lifecycle, public projection, share image
-src/server/solana       Solana RPC client, transaction parsing, known swap programs
+src/server/solana       Solana RPC client, transaction decoding and parsing, known swap programs
 src/server/verification Solana sale check
 src/server/wallet       Wallet balance sources and reconciliation
 src/server/jobs         Background checks
@@ -40,7 +40,7 @@ PostgreSQL with Drizzle. The schema is `src/server/db/schema.ts`. Migrations `00
 
 - **Isolation is structural.** Financial tables use composite foreign keys on `(id, wallet_id, environment)`. PostgreSQL refuses an allocation that links two wallets or two environments, even if application code asks for it.
 - **Evidence matches the environment.** Check constraints stop a live row holding `sample`, and a demo row holding `verified_solana`.
-- **History is append-only.** Triggers reject updates and deletes on ledger entries, audit logs, refunds, reversals, sale verifications, balance checks, wallet outflows and purchase conversions. The amounts of a completed purchase can't change, except that a missing USD figure can be supplied once.
+- **History is append-only.** Triggers reject updates and deletes on ledger entries, audit logs, refunds, reversals, sale verifications, balance checks, wallet outflows, purchase conversions and prepared transactions. The amounts of a completed purchase can't change, except that a missing USD figure can be supplied once.
 - **Buckets must balance.** Each sale's buckets must add up to its net proceeds.
 - **Duplicates collide.** Unique keys cover idempotency keys, provider references, provider events and ledger postings.
 
@@ -60,10 +60,12 @@ Reconciliation adds seven tables:
 | `operation_checks` | Background schedule: attempts, next try, lease |
 | `job_heartbeats` | When background checks last ran, and failures in a row |
 
+`trade_preparations` holds each transaction TRAZA offered to a wallet, so that the signed one can be compared with it. See [Transactions a wallet signs](SECURITY.md#transactions-a-wallet-signs).
+
 ## Authentication
 
 1. The browser finds wallets through Wallet Standard, the protocol under Solana's wallet adapter. TRAZA uses it directly, which avoids shipping `@solana/web3.js`.
-2. The server creates a 192-bit nonce and a message naming the domain, address, nonce and expiry. It stores the exact message and sets a browser-binding cookie.
+2. The server creates a random 160-bit nonce, written in letters and digits only because some wallets refuse anything else, and a message naming the domain, address, nonce and expiry. It stores the exact message and sets a browser-binding cookie.
 3. The wallet signs the message.
 4. The server consumes the nonce in one atomic update, then checks the address, domain and Ed25519 signature against its stored message.
 5. It issues a random session token in an HttpOnly cookie and stores only the token's hash.
@@ -72,7 +74,7 @@ A session points at one wallet in one environment. Signing in again from the sam
 
 ### Supported wallets
 
-Any browser wallet that registers through Wallet Standard with `standard:connect` and `solana:signMessage`, such as current Phantom and Solflare. Automated tests use a simulated wallet; no wallet product has been tested by hand.
+Any browser wallet that registers through Wallet Standard with `standard:connect` and `solana:signMessage`, such as Phantom and Solflare. Automated tests use a simulated wallet. Signing in with the real Phantom and Solflare extensions was tested on 31 December 2026: see [Wallet testing](WALLET_TESTING.md).
 
 **Hardware wallets aren't confirmed to work.** TRAZA verifies an Ed25519 signature over the exact message text. Ledger's Solana app signs messages in Solana's off-chain format, which puts a header in front of the text, so that signature doesn't match. If the wallet reports the change, the user is told why; otherwise the server refuses the signature. We haven't tested a device, and vendor documentation doesn't settle how each wallet behaves. Verification isn't relaxed for them. Supporting them properly means verifying the off-chain format, including its domain, as a second explicit method.
 

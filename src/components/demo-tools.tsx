@@ -112,6 +112,7 @@ export function SwitchToDemoButton() {
         setBusy(true);
         try {
           await api("/api/session/environment", { environment: "demo" });
+          toast("You're in the demo. Use the menu at the top to go back.");
           router.refresh();
         } catch (e) {
           toast(errorMessage(e), "bad");

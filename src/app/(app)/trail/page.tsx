@@ -1,23 +1,30 @@
 import { ChevronRight, Coins, ScrollText, Spline } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SwitchToDemoButton } from "@/components/demo-tools";
+import { JourneyStrip } from "@/components/journey";
 import { ProceedsBar, saleBuckets } from "@/components/proceeds-bar";
 import { AttributionBadge, EvidenceBadge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader, Panel } from "@/components/ui/panel";
 import { Tabs } from "@/components/ui/tabs";
 import { Time } from "@/components/ui/time";
+import { currentStep } from "@/lib/journey";
 import { LEDGER } from "@/lib/labels";
 import { formatFiat, formatUnits, formatUsd } from "@/lib/money";
+import { config } from "@/server/config";
 import { scopeOf } from "@/server/money-trail/ledger";
-import { listLedger, listSaleLots, listTrails } from "@/server/money-trail/queries";
+import { getSummary, listLedger, listSaleLots, listTrails } from "@/server/money-trail/queries";
+import { isConnected } from "@/server/providers";
 import { requireSession } from "@/server/session";
 
 export const metadata: Metadata = { title: "Money Trail" };
 
 export default async function TrailPage() {
   const scope = scopeOf(await requireSession());
-  const [trails, lots, ledger] = await Promise.all([listTrails(scope), listSaleLots(scope), listLedger(scope)]);
+  const [trails, lots, ledger, summary] = await Promise.all([listTrails(scope), listSaleLots(scope), listLedger(scope), getSummary(scope)]);
+  const { trading, cards } = isConnected(scope.environment);
+  // Where the journey is possible, its next step is already at the top of the page.
+  const tryDemo = !(trading && cards) && config().environments.includes("demo") ? <SwitchToDemoButton /> : undefined;
 
   const trailList = trails.length ? (
     <ul className="divide-y">
@@ -38,7 +45,7 @@ export default async function TrailPage() {
       ))}
     </ul>
   ) : (
-    <EmptyState icon={<Spline />} title="No Money Trails yet" action={<Button asChild><Link href="/trade">Go to Trade</Link></Button>}>A trail appears when you make a card purchase. Start by selling a token, then add the proceeds to your card.</EmptyState>
+    <EmptyState icon={<Spline />} title="No Money Trails yet" action={tryDemo}>A Money Trail appears here for each purchase you make with your card. It links the purchase back to the token sales behind it.</EmptyState>
   );
 
   const lotList = lots.length ? (
@@ -57,7 +64,7 @@ export default async function TrailPage() {
       ))}
     </ul>
   ) : (
-    <EmptyState icon={<Coins />} title="No sale proceeds yet" action={<Button asChild><Link href="/trade">Sell a token</Link></Button>}>Each finalized sale is listed here with what its proceeds have been used for.</EmptyState>
+    <EmptyState icon={<Coins />} title="No sale proceeds yet" action={tryDemo}>Each completed sale is listed here, with what its proceeds have been used for.</EmptyState>
   );
 
   const ledgerTable = ledger.length ? (
@@ -87,6 +94,7 @@ export default async function TrailPage() {
   return (
     <>
       <PageHeader title="Money Trail" description="Each purchase, linked back to the token sales it's attributed to. Earliest sales are used first." />
+      {trading && cards && <JourneyStrip step={currentStep(summary)} hints={{ 4: "Open a purchase below, then select Create receipt." }} />}
       <Panel className="overflow-hidden">
         <Tabs label="Money Trail" tabs={[{ value: "trails", label: "Trails", content: trailList }, { value: "lots", label: "Sale proceeds", content: lotList }, { value: "ledger", label: "Ledger", content: ledgerTable }]} />
       </Panel>

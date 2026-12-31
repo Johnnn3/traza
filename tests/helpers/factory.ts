@@ -17,9 +17,8 @@ const EVIDENCE: Record<Environment, { sale: EvidenceStatus; card: EvidenceStatus
   live: { sale: "verified_solana", card: "confirmed_vibed", purchase: "reported_vibed" },
 };
 
-export async function makeWallet(environment: Environment = "demo", userId?: string) {
+export async function makeWallet(environment: Environment = "demo", userId?: string, address = bs58.encode(randomBytes(32))) {
   const uid = userId ?? (await db().insert(schema.users).values({}).returning())[0]!.id;
-  const address = bs58.encode(randomBytes(32));
   const [wallet] = await db()
     .insert(schema.wallets)
     .values({ userId: uid, environment, kind: environment === "demo" ? "demo" : "solana", address, verifiedAt: new Date() })

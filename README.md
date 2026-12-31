@@ -90,7 +90,7 @@ TRAZA never stores private keys, recovery phrases, full card numbers, security c
 | Background worker with retries and alerts | Working. Has to be started or scheduled |
 | Wallet sign-in | Built and tested. Belongs to Live, which is off by default |
 | Solana sale verification and live balance reading | Built and tested. Not used until live trading exists |
-| Live trading, card issuance, funding and purchases | **Not connected.** Needs Vibed's documentation, credentials and approval |
+| Live trading, card issuance, funding and purchases | **Not connected.** Needs a Vibed account, credentials and approval |
 
 Only the demo is enabled by default. The remaining work, including an independent security review, is in [Integration Readiness](docs/INTEGRATION_READINESS.md) and [Security Model](docs/SECURITY.md).
 

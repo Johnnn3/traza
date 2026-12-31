@@ -5,7 +5,7 @@ import { config } from "../config";
 import { db, schema, type Tx } from "../db";
 import { provisionDemoWallet } from "../demo/workspace";
 import { AppError } from "../errors";
-import { randomToken, sha256 } from "./tokens";
+import { randomNonce, randomToken, sha256 } from "./tokens";
 import { buildSignInMessage, isSolanaAddress, verifySolanaSignature } from "./siws";
 
 const { sessions, users, walletAuthNonces, wallets } = schema;
@@ -36,7 +36,7 @@ export async function createSignInChallenge(address: string, now = new Date()) {
   requireEnabled("live");
   if (!isSolanaAddress(address)) throw new AppError("validation", "That isn't a valid Solana address.");
   const { domain, origin } = config();
-  const nonce = randomToken(24);
+  const nonce = randomNonce();
   const browserToken = randomToken();
   const expiresAt = new Date(now.getTime() + NONCE_TTL_MS);
   const message = buildSignInMessage({ domain, origin, address, nonce, issuedAt: now, expiresAt });

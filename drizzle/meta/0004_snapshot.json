@@ -1,0 +1,4539 @@
+{
+  "id": "abf48386-034f-493a-804e-7c689638516d",
+  "prevId": "a485c064-9a4e-485f-97f4-1939375a6222",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.allocations": {
+      "name": "allocations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "funding_id": {
+          "name": "funding_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sale_proceeds_id": {
+          "name": "sale_proceeds_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "allocation_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_micro": {
+          "name": "amount_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved_micro": {
+          "name": "reserved_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "held_micro": {
+          "name": "held_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_micro": {
+          "name": "consumed_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "released_micro": {
+          "name": "released_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "set_aside_micro": {
+          "name": "set_aside_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "allocations_sale": {
+          "name": "allocations_sale",
+          "columns": [
+            {
+              "expression": "sale_proceeds_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "allocations_funding_id_wallet_id_environment_card_fundings_id_wallet_id_environment_fk": {
+          "name": "allocations_funding_id_wallet_id_environment_card_fundings_id_wallet_id_environment_fk",
+          "tableFrom": "allocations",
+          "tableTo": "card_fundings",
+          "columnsFrom": [
+            "funding_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "allocations_sale_proceeds_id_wallet_id_environment_sale_proceeds_id_wallet_id_environment_fk": {
+          "name": "allocations_sale_proceeds_id_wallet_id_environment_sale_proceeds_id_wallet_id_environment_fk",
+          "tableFrom": "allocations",
+          "tableTo": "sale_proceeds",
+          "columnsFrom": [
+            "sale_proceeds_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "allocations_scope": {
+          "name": "allocations_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        },
+        "allocations_position": {
+          "name": "allocations_position",
+          "nullsNotDistinct": false,
+          "columns": [
+            "funding_id",
+            "position"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "allocations_balance": {
+          "name": "allocations_balance",
+          "value": "amount_micro > 0 and reserved_micro >= 0 and held_micro >= 0 and consumed_micro >= 0 and released_micro >= 0 and set_aside_micro >= 0\n        and reserved_micro + held_micro + consumed_micro + released_micro + set_aside_micro = amount_micro"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.audit_logs": {
+      "name": "audit_logs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_type": {
+          "name": "entity_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "detail": {
+          "name": "detail",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "audit_wallet": {
+          "name": "audit_wallet",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_entity": {
+          "name": "audit_entity",
+          "columns": [
+            {
+              "expression": "entity_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "audit_logs_user_id_users_id_fk": {
+          "name": "audit_logs_user_id_users_id_fk",
+          "tableFrom": "audit_logs",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "audit_logs_wallet_id_wallets_id_fk": {
+          "name": "audit_logs_wallet_id_wallets_id_fk",
+          "tableFrom": "audit_logs",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.card_fundings": {
+      "name": "card_fundings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "card_id": {
+          "name": "card_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "funding_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_ref": {
+          "name": "provider_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_micro": {
+          "name": "requested_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "estimated_fee_micro": {
+          "name": "estimated_fee_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credited_micro": {
+          "name": "credited_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "actual_fee_micro": {
+          "name": "actual_fee_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "returned_micro": {
+          "name": "returned_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "balance_check_id": {
+          "name": "balance_check_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failure_reason": {
+          "name": "failure_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "evidence_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "initiated_at": {
+          "name": "initiated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "card_fundings_wallet": {
+          "name": "card_fundings_wallet",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "initiated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "card_fundings_card_id_wallet_id_environment_cards_id_wallet_id_environment_fk": {
+          "name": "card_fundings_card_id_wallet_id_environment_cards_id_wallet_id_environment_fk",
+          "tableFrom": "card_fundings",
+          "tableTo": "cards",
+          "columnsFrom": [
+            "card_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "card_fundings_balance_check_fk": {
+          "name": "card_fundings_balance_check_fk",
+          "tableFrom": "card_fundings",
+          "tableTo": "wallet_balance_checks",
+          "columnsFrom": [
+            "balance_check_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "card_fundings_scope": {
+          "name": "card_fundings_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        },
+        "card_fundings_idempotency": {
+          "name": "card_fundings_idempotency",
+          "nullsNotDistinct": false,
+          "columns": [
+            "wallet_id",
+            "idempotency_key"
+          ]
+        },
+        "card_fundings_provider_ref": {
+          "name": "card_fundings_provider_ref",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "provider",
+            "provider_ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "card_fundings_amounts": {
+          "name": "card_fundings_amounts",
+          "value": "requested_micro > 0 and estimated_fee_micro >= 0 and returned_micro >= 0"
+        },
+        "card_fundings_confirmed": {
+          "name": "card_fundings_confirmed",
+          "value": "(status = 'confirmed') = (credited_micro is not null and actual_fee_micro is not null and confirmed_at is not null)"
+        },
+        "card_fundings_returned": {
+          "name": "card_fundings_returned",
+          "value": "returned_micro <= coalesce(credited_micro, 0)"
+        },
+        "card_fundings_evidence_environment": {
+          "name": "card_fundings_evidence_environment",
+          "value": "(environment = 'demo' and evidence in ('sample','pending','unable_to_verify'))\n     or (environment = 'sandbox' and evidence in ('sandbox_test','pending','unable_to_verify'))\n     or (environment = 'live' and evidence not in ('sample','sandbox_test'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.card_purchases": {
+      "name": "card_purchases",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "card_id": {
+          "name": "card_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_ref": {
+          "name": "provider_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "merchant": {
+          "name": "merchant",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "purchase_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "usd_micro": {
+          "name": "usd_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "exchange_rate": {
+          "name": "exchange_rate",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "conversion_fee_micro": {
+          "name": "conversion_fee_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "conversion_source": {
+          "name": "conversion_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attribution": {
+          "name": "attribution",
+          "type": "attribution_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "evidence_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "card_purchases_wallet": {
+          "name": "card_purchases_wallet",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "card_purchases_card_id_wallet_id_environment_cards_id_wallet_id_environment_fk": {
+          "name": "card_purchases_card_id_wallet_id_environment_cards_id_wallet_id_environment_fk",
+          "tableFrom": "card_purchases",
+          "tableTo": "cards",
+          "columnsFrom": [
+            "card_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "card_purchases_scope": {
+          "name": "card_purchases_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        },
+        "card_purchases_provider_ref": {
+          "name": "card_purchases_provider_ref",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "provider",
+            "provider_ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "card_purchases_amounts": {
+          "name": "card_purchases_amounts",
+          "value": "amount_minor > 0 and (usd_micro is null or usd_micro > 0)"
+        },
+        "card_purchases_currency": {
+          "name": "card_purchases_currency",
+          "value": "currency ~ '^[A-Z]{3}$'"
+        },
+        "card_purchases_no_usd": {
+          "name": "card_purchases_no_usd",
+          "value": "usd_micro is not null or attribution in ('unable_to_verify','pending','unattributed')"
+        },
+        "card_purchases_evidence_environment": {
+          "name": "card_purchases_evidence_environment",
+          "value": "(environment = 'demo' and evidence in ('sample','pending','unable_to_verify'))\n     or (environment = 'sandbox' and evidence in ('sandbox_test','pending','unable_to_verify'))\n     or (environment = 'live' and evidence not in ('sample','sandbox_test'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.cards": {
+      "name": "cards",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_ref": {
+          "name": "provider_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last4": {
+          "name": "last4",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "card_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "balance_micro": {
+          "name": "balance_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "balance_as_of": {
+          "name": "balance_as_of",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "cards_wallet_id_environment_wallets_id_environment_fk": {
+          "name": "cards_wallet_id_environment_wallets_id_environment_fk",
+          "tableFrom": "cards",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cards_scope": {
+          "name": "cards_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        },
+        "cards_provider_ref": {
+          "name": "cards_provider_ref",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "provider",
+            "provider_ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "cards_last4": {
+          "name": "cards_last4",
+          "value": "last4 ~ '^[0-9]{4}$'"
+        },
+        "cards_balance": {
+          "name": "cards_balance",
+          "value": "balance_micro >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.demo_holdings": {
+      "name": "demo_holdings",
+      "schema": "",
+      "columns": {
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'demo'"
+        },
+        "asset": {
+          "name": "asset",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(39,0)",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "demo_holdings_wallet_id_environment_wallets_id_environment_fk": {
+          "name": "demo_holdings_wallet_id_environment_wallets_id_environment_fk",
+          "tableFrom": "demo_holdings",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "demo_holdings_wallet_id_asset_pk": {
+          "name": "demo_holdings_wallet_id_asset_pk",
+          "columns": [
+            "wallet_id",
+            "asset"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "demo_holdings_demo_only": {
+          "name": "demo_holdings_demo_only",
+          "value": "environment = 'demo'"
+        },
+        "demo_holdings_non_negative": {
+          "name": "demo_holdings_non_negative",
+          "value": "amount >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.demo_operations": {
+      "name": "demo_operations",
+      "schema": "",
+      "columns": {
+        "ref": {
+          "name": "ref",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'demo'"
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled": {
+          "name": "settled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "submitted_at": {
+          "name": "submitted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "demo_operations_wallet_id_environment_wallets_id_environment_fk": {
+          "name": "demo_operations_wallet_id_environment_wallets_id_environment_fk",
+          "tableFrom": "demo_operations",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "demo_operations_idempotency_key_unique": {
+          "name": "demo_operations_idempotency_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "idempotency_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "demo_operations_demo_only": {
+          "name": "demo_operations_demo_only",
+          "value": "environment = 'demo'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.job_heartbeats": {
+      "name": "job_heartbeats",
+      "schema": "",
+      "columns": {
+        "job": {
+          "name": "job",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_success_at": {
+          "name": "last_success_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failures": {
+          "name": "failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "result": {
+          "name": "result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ledger_entries": {
+      "name": "ledger_entries",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "ledger_entry_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_micro": {
+          "name": "amount_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sale_proceeds_id": {
+          "name": "sale_proceeds_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "allocation_id": {
+          "name": "allocation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "funding_id": {
+          "name": "funding_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "purchase_id": {
+          "name": "purchase_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trade_id": {
+          "name": "trade_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_id": {
+          "name": "refund_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reversal_id": {
+          "name": "reversal_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "balance_check_id": {
+          "name": "balance_check_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reverses_id": {
+          "name": "reverses_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "ledger_wallet": {
+          "name": "ledger_wallet",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ledger_purchase": {
+          "name": "ledger_purchase",
+          "columns": [
+            {
+              "expression": "purchase_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ledger_reverses": {
+          "name": "ledger_reverses",
+          "columns": [
+            {
+              "expression": "reverses_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ledger_allocation": {
+          "name": "ledger_allocation",
+          "columns": [
+            {
+              "expression": "allocation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "ledger_entries_wallet_id_environment_wallets_id_environment_fk": {
+          "name": "ledger_entries_wallet_id_environment_wallets_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_reverses_id_wallet_id_environment_ledger_entries_id_wallet_id_environment_fk": {
+          "name": "ledger_entries_reverses_id_wallet_id_environment_ledger_entries_id_wallet_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "ledger_entries",
+          "columnsFrom": [
+            "reverses_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_sale_proceeds_id_wallet_id_environment_sale_proceeds_id_wallet_id_environment_fk": {
+          "name": "ledger_entries_sale_proceeds_id_wallet_id_environment_sale_proceeds_id_wallet_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "sale_proceeds",
+          "columnsFrom": [
+            "sale_proceeds_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_allocation_id_wallet_id_environment_allocations_id_wallet_id_environment_fk": {
+          "name": "ledger_entries_allocation_id_wallet_id_environment_allocations_id_wallet_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "allocations",
+          "columnsFrom": [
+            "allocation_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_funding_id_wallet_id_environment_card_fundings_id_wallet_id_environment_fk": {
+          "name": "ledger_entries_funding_id_wallet_id_environment_card_fundings_id_wallet_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "card_fundings",
+          "columnsFrom": [
+            "funding_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_purchase_id_wallet_id_environment_card_purchases_id_wallet_id_environment_fk": {
+          "name": "ledger_entries_purchase_id_wallet_id_environment_card_purchases_id_wallet_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "card_purchases",
+          "columnsFrom": [
+            "purchase_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_trade_id_wallet_id_environment_trades_id_wallet_id_environment_fk": {
+          "name": "ledger_entries_trade_id_wallet_id_environment_trades_id_wallet_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "trades",
+          "columnsFrom": [
+            "trade_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_refund_id_wallet_id_environment_refunds_id_wallet_id_environment_fk": {
+          "name": "ledger_entries_refund_id_wallet_id_environment_refunds_id_wallet_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "refunds",
+          "columnsFrom": [
+            "refund_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_reversal_id_wallet_id_environment_reversals_id_wallet_id_environment_fk": {
+          "name": "ledger_entries_reversal_id_wallet_id_environment_reversals_id_wallet_id_environment_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "reversals",
+          "columnsFrom": [
+            "reversal_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ledger_entries_balance_check_fk": {
+          "name": "ledger_entries_balance_check_fk",
+          "tableFrom": "ledger_entries",
+          "tableTo": "wallet_balance_checks",
+          "columnsFrom": [
+            "balance_check_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "ledger_entries_seq_unique": {
+          "name": "ledger_entries_seq_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "seq"
+          ]
+        },
+        "ledger_scope": {
+          "name": "ledger_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        },
+        "ledger_idempotency": {
+          "name": "ledger_idempotency",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "idempotency_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ledger_amount": {
+          "name": "ledger_amount",
+          "value": "amount_micro > 0"
+        },
+        "ledger_reversal_link": {
+          "name": "ledger_reversal_link",
+          "value": "(type::text in ('release','restore','return','put_back')) = (reverses_id is not null)"
+        },
+        "ledger_withdraw_link": {
+          "name": "ledger_withdraw_link",
+          "value": "(type::text = 'withdraw') = (balance_check_id is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.money_trails": {
+      "name": "money_trails",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purchase_id": {
+          "name": "purchase_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "money_trails_purchase_id_wallet_id_environment_card_purchases_id_wallet_id_environment_fk": {
+          "name": "money_trails_purchase_id_wallet_id_environment_card_purchases_id_wallet_id_environment_fk",
+          "tableFrom": "money_trails",
+          "tableTo": "card_purchases",
+          "columnsFrom": [
+            "purchase_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "money_trails_purchase_id_unique": {
+          "name": "money_trails_purchase_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "purchase_id"
+          ]
+        },
+        "money_trails_scope": {
+          "name": "money_trails_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.operation_checks": {
+      "name": "operation_checks",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "kind": {
+          "name": "kind",
+          "type": "operation_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "operation_check_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'scheduled'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "leased_until": {
+          "name": "leased_until",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_attempt_at": {
+          "name": "last_attempt_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_result": {
+          "name": "last_result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "operation_checks_due": {
+          "name": "operation_checks_due",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "next_attempt_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "operation_checks_wallet_fk": {
+          "name": "operation_checks_wallet_fk",
+          "tableFrom": "operation_checks",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "operation_checks_entity": {
+          "name": "operation_checks_entity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "kind",
+            "entity_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "operation_checks_attempts": {
+          "name": "operation_checks_attempts",
+          "value": "attempts >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.provider_events": {
+      "name": "provider_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "provider_event_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'received'"
+        },
+        "ignored_reason": {
+          "name": "ignored_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "processed_at": {
+          "name": "processed_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "provider_events_wallet_id_wallets_id_fk": {
+          "name": "provider_events_wallet_id_wallets_id_fk",
+          "tableFrom": "provider_events",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "provider_events_once": {
+          "name": "provider_events_once",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "provider",
+            "event_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "provider_events_ignored": {
+          "name": "provider_events_ignored",
+          "value": "(status = 'ignored') = (ignored_reason is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.purchase_conversions": {
+      "name": "purchase_conversions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purchase_id": {
+          "name": "purchase_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_ref": {
+          "name": "provider_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "usd_micro": {
+          "name": "usd_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exchange_rate": {
+          "name": "exchange_rate",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "conversion_fee_micro": {
+          "name": "conversion_fee_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "evidence_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "purchase_conversions_purchase_fk": {
+          "name": "purchase_conversions_purchase_fk",
+          "tableFrom": "purchase_conversions",
+          "tableTo": "card_purchases",
+          "columnsFrom": [
+            "purchase_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "purchase_conversions_purchase_id_unique": {
+          "name": "purchase_conversions_purchase_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "purchase_id"
+          ]
+        },
+        "purchase_conversions_provider_ref": {
+          "name": "purchase_conversions_provider_ref",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "provider",
+            "provider_ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "purchase_conversions_amounts": {
+          "name": "purchase_conversions_amounts",
+          "value": "usd_micro > 0 and (conversion_fee_micro is null or conversion_fee_micro >= 0)"
+        },
+        "purchase_conversions_evidence_environment": {
+          "name": "purchase_conversions_evidence_environment",
+          "value": "(environment = 'demo' and evidence in ('sample','pending','unable_to_verify'))\n     or (environment = 'sandbox' and evidence in ('sandbox_test','pending','unable_to_verify'))\n     or (environment = 'live' and evidence not in ('sample','sandbox_test'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.rate_limits": {
+      "name": "rate_limits",
+      "schema": "",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_start": {
+          "name": "window_start",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "count": {
+          "name": "count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "rate_limits_key_window_start_pk": {
+          "name": "rate_limits_key_window_start_pk",
+          "columns": [
+            "key",
+            "window_start"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.receipt_privacy_settings": {
+      "name": "receipt_privacy_settings",
+      "schema": "",
+      "columns": {
+        "receipt_id": {
+          "name": "receipt_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "show_merchant": {
+          "name": "show_merchant",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "show_amounts": {
+          "name": "show_amounts",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "show_token_amount": {
+          "name": "show_token_amount",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "show_exact_times": {
+          "name": "show_exact_times",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "show_fees": {
+          "name": "show_fees",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "show_wallet_address": {
+          "name": "show_wallet_address",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "show_signatures": {
+          "name": "show_signatures",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "receipt_privacy_settings_receipt_id_receipts_id_fk": {
+          "name": "receipt_privacy_settings_receipt_id_receipts_id_fk",
+          "tableFrom": "receipt_privacy_settings",
+          "tableTo": "receipts",
+          "columnsFrom": [
+            "receipt_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.receipts": {
+      "name": "receipts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trail_id": {
+          "name": "trail_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "number": {
+          "name": "number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "receipt_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'draft'"
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "published_at": {
+          "name": "published_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "unpublished_at": {
+          "name": "unpublished_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "receipts_wallet": {
+          "name": "receipts_wallet",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "receipts_trail_id_wallet_id_environment_money_trails_id_wallet_id_environment_fk": {
+          "name": "receipts_trail_id_wallet_id_environment_money_trails_id_wallet_id_environment_fk",
+          "tableFrom": "receipts",
+          "tableTo": "money_trails",
+          "columnsFrom": [
+            "trail_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "receipts_number_unique": {
+          "name": "receipts_number_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "number"
+          ]
+        },
+        "receipts_public_id_unique": {
+          "name": "receipts_public_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "public_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "receipts_published": {
+          "name": "receipts_published",
+          "value": "status <> 'published' or (public_id is not null and published_at is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.refunds": {
+      "name": "refunds",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purchase_id": {
+          "name": "purchase_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_ref": {
+          "name": "provider_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "usd_micro": {
+          "name": "usd_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "restored_micro": {
+          "name": "restored_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "evidence_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "refunds_purchase": {
+          "name": "refunds_purchase",
+          "columns": [
+            {
+              "expression": "purchase_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "refunds_purchase_id_wallet_id_environment_card_purchases_id_wallet_id_environment_fk": {
+          "name": "refunds_purchase_id_wallet_id_environment_card_purchases_id_wallet_id_environment_fk",
+          "tableFrom": "refunds",
+          "tableTo": "card_purchases",
+          "columnsFrom": [
+            "purchase_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "refunds_scope": {
+          "name": "refunds_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        },
+        "refunds_provider_ref": {
+          "name": "refunds_provider_ref",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "provider",
+            "provider_ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "refunds_amounts": {
+          "name": "refunds_amounts",
+          "value": "amount_minor > 0 and (usd_micro is null or usd_micro > 0) and restored_micro >= 0 and restored_micro <= coalesce(usd_micro, 0)"
+        },
+        "refunds_evidence_environment": {
+          "name": "refunds_evidence_environment",
+          "value": "(environment = 'demo' and evidence in ('sample','pending','unable_to_verify'))\n     or (environment = 'sandbox' and evidence in ('sandbox_test','pending','unable_to_verify'))\n     or (environment = 'live' and evidence not in ('sample','sandbox_test'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.reversals": {
+      "name": "reversals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purchase_id": {
+          "name": "purchase_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "funding_id": {
+          "name": "funding_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_ref": {
+          "name": "provider_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_micro": {
+          "name": "amount_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "restored_micro": {
+          "name": "restored_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "evidence_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "reversals_purchase_once": {
+          "name": "reversals_purchase_once",
+          "columns": [
+            {
+              "expression": "purchase_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "purchase_id is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "reversals_purchase_id_wallet_id_environment_card_purchases_id_wallet_id_environment_fk": {
+          "name": "reversals_purchase_id_wallet_id_environment_card_purchases_id_wallet_id_environment_fk",
+          "tableFrom": "reversals",
+          "tableTo": "card_purchases",
+          "columnsFrom": [
+            "purchase_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "reversals_funding_id_wallet_id_environment_card_fundings_id_wallet_id_environment_fk": {
+          "name": "reversals_funding_id_wallet_id_environment_card_fundings_id_wallet_id_environment_fk",
+          "tableFrom": "reversals",
+          "tableTo": "card_fundings",
+          "columnsFrom": [
+            "funding_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "reversals_scope": {
+          "name": "reversals_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        },
+        "reversals_provider_ref": {
+          "name": "reversals_provider_ref",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "provider",
+            "provider_ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "reversals_one_target": {
+          "name": "reversals_one_target",
+          "value": "num_nonnulls(purchase_id, funding_id) = 1"
+        },
+        "reversals_evidence_environment": {
+          "name": "reversals_evidence_environment",
+          "value": "(environment = 'demo' and evidence in ('sample','pending','unable_to_verify'))\n     or (environment = 'sandbox' and evidence in ('sandbox_test','pending','unable_to_verify'))\n     or (environment = 'live' and evidence not in ('sample','sandbox_test'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sale_proceeds": {
+      "name": "sale_proceeds",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trade_id": {
+          "name": "trade_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_mint": {
+          "name": "token_mint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_symbol": {
+          "name": "token_symbol",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_decimals": {
+          "name": "token_decimals",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_amount": {
+          "name": "token_amount",
+          "type": "numeric(39,0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "net_usdc_micro": {
+          "name": "net_usdc_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature": {
+          "name": "signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "evidence_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sold_at": {
+          "name": "sold_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "available_micro": {
+          "name": "available_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved_micro": {
+          "name": "reserved_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "allocated_micro": {
+          "name": "allocated_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_micro": {
+          "name": "consumed_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fees_micro": {
+          "name": "fees_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "redeployed_micro": {
+          "name": "redeployed_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "withdrawn_micro": {
+          "name": "withdrawn_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "set_aside_micro": {
+          "name": "set_aside_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sale_proceeds_fifo": {
+          "name": "sale_proceeds_fifo",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sold_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sale_proceeds_trade_id_wallet_id_environment_trades_id_wallet_id_environment_fk": {
+          "name": "sale_proceeds_trade_id_wallet_id_environment_trades_id_wallet_id_environment_fk",
+          "tableFrom": "sale_proceeds",
+          "tableTo": "trades",
+          "columnsFrom": [
+            "trade_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sale_proceeds_trade_id_unique": {
+          "name": "sale_proceeds_trade_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "trade_id"
+          ]
+        },
+        "sale_proceeds_scope": {
+          "name": "sale_proceeds_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "sale_proceeds_buckets_non_negative": {
+          "name": "sale_proceeds_buckets_non_negative",
+          "value": "available_micro >= 0 and reserved_micro >= 0 and allocated_micro >= 0 and consumed_micro >= 0 and fees_micro >= 0 and redeployed_micro >= 0 and withdrawn_micro >= 0 and set_aside_micro >= 0"
+        },
+        "sale_proceeds_buckets_balance": {
+          "name": "sale_proceeds_buckets_balance",
+          "value": "net_usdc_micro > 0 and available_micro + reserved_micro + allocated_micro + consumed_micro + fees_micro + redeployed_micro + withdrawn_micro + set_aside_micro = net_usdc_micro"
+        },
+        "sale_proceeds_evidence_environment": {
+          "name": "sale_proceeds_evidence_environment",
+          "value": "(environment = 'demo' and evidence in ('sample','pending','unable_to_verify'))\n     or (environment = 'sandbox' and evidence in ('sandbox_test','pending','unable_to_verify'))\n     or (environment = 'live' and evidence not in ('sample','sandbox_test'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sale_verifications": {
+      "name": "sale_verifications",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trade_id": {
+          "name": "trade_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature": {
+          "name": "signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "sale_outcome",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "slot": {
+          "name": "slot",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "net_usdc_micro": {
+          "name": "net_usdc_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "token_amount": {
+          "name": "token_amount",
+          "type": "numeric(39,0)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "venues": {
+          "name": "venues",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "usdc_accounts": {
+          "name": "usdc_accounts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sale_verifications_trade": {
+          "name": "sale_verifications_trade",
+          "columns": [
+            {
+              "expression": "trade_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "sale_verifications_wallet": {
+          "name": "sale_verifications_wallet",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "slot",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sale_verifications_trade_fk": {
+          "name": "sale_verifications_trade_fk",
+          "tableFrom": "sale_verifications",
+          "tableTo": "trades",
+          "columnsFrom": [
+            "trade_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "sale_verifications_verified": {
+          "name": "sale_verifications_verified",
+          "value": "outcome <> 'verified' or (signature is not null and slot is not null and net_usdc_micro > 0 and token_amount > 0 and jsonb_array_length(usdc_accounts) > 0)"
+        },
+        "sale_verifications_live_only": {
+          "name": "sale_verifications_live_only",
+          "value": "environment = 'live'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sessions": {
+      "name": "sessions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sessions_user": {
+          "name": "sessions_user",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sessions_user_id_users_id_fk": {
+          "name": "sessions_user_id_users_id_fk",
+          "tableFrom": "sessions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "sessions_wallet_id_environment_wallets_id_environment_fk": {
+          "name": "sessions_wallet_id_environment_wallets_id_environment_fk",
+          "tableFrom": "sessions",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sessions_token_hash_unique": {
+          "name": "sessions_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.tokens": {
+      "name": "tokens",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mint": {
+          "name": "mint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "symbol": {
+          "name": "symbol",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decimals": {
+          "name": "decimals",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sample_price_pico": {
+          "name": "sample_price_pico",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tokens_mint_environment": {
+          "name": "tokens_mint_environment",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "mint"
+          ]
+        },
+        "tokens_id_environment": {
+          "name": "tokens_id_environment",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "environment"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tokens_sample_price_demo_only": {
+          "name": "tokens_sample_price_demo_only",
+          "value": "sample_price_pico is null or environment = 'demo'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.trade_preparations": {
+      "name": "trade_preparations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trade_id": {
+          "name": "trade_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "transaction": {
+          "name": "transaction",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "trade_preparations_trade": {
+          "name": "trade_preparations_trade",
+          "columns": [
+            {
+              "expression": "trade_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "trade_preparations_trade_fk": {
+          "name": "trade_preparations_trade_fk",
+          "tableFrom": "trade_preparations",
+          "tableTo": "trades",
+          "columnsFrom": [
+            "trade_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "trade_preparations_never_demo": {
+          "name": "trade_preparations_never_demo",
+          "value": "environment <> 'demo'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.trades": {
+      "name": "trades",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_id": {
+          "name": "token_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "side": {
+          "name": "side",
+          "type": "trade_side",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "trade_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'quoted'"
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_ref": {
+          "name": "provider_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "token_amount": {
+          "name": "token_amount",
+          "type": "numeric(39,0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quoted_usdc_micro": {
+          "name": "quoted_usdc_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "min_usdc_micro": {
+          "name": "min_usdc_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "network_fee_lamports": {
+          "name": "network_fee_lamports",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "slippage_bps": {
+          "name": "slippage_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "quote_expires_at": {
+          "name": "quote_expires_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actual_usdc_micro": {
+          "name": "actual_usdc_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "actual_token_amount": {
+          "name": "actual_token_amount",
+          "type": "numeric(39,0)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signature": {
+          "name": "signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failure_reason": {
+          "name": "failure_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "evidence_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "submitted_at": {
+          "name": "submitted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finalized_at": {
+          "name": "finalized_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "trades_wallet_created": {
+          "name": "trades_wallet_created",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "trades_wallet_id_environment_wallets_id_environment_fk": {
+          "name": "trades_wallet_id_environment_wallets_id_environment_fk",
+          "tableFrom": "trades",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "trades_token_id_environment_tokens_id_environment_fk": {
+          "name": "trades_token_id_environment_tokens_id_environment_fk",
+          "tableFrom": "trades",
+          "tableTo": "tokens",
+          "columnsFrom": [
+            "token_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "trades_scope": {
+          "name": "trades_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        },
+        "trades_signature": {
+          "name": "trades_signature",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "signature"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "trades_amounts": {
+          "name": "trades_amounts",
+          "value": "token_amount > 0 and quoted_usdc_micro > 0 and (actual_usdc_micro is null or actual_usdc_micro > 0)"
+        },
+        "trades_finalized_has_actuals": {
+          "name": "trades_finalized_has_actuals",
+          "value": "status <> 'finalized' or (actual_usdc_micro is not null and finalized_at is not null)"
+        },
+        "trades_evidence_environment": {
+          "name": "trades_evidence_environment",
+          "value": "(environment = 'demo' and evidence in ('sample','pending','unable_to_verify'))\n     or (environment = 'sandbox' and evidence in ('sandbox_test','pending','unable_to_verify'))\n     or (environment = 'live' and evidence not in ('sample','sandbox_test'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.wallet_auth_nonces": {
+      "name": "wallet_auth_nonces",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "domain": {
+          "name": "domain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "browser_hash": {
+          "name": "browser_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "nonces_expires": {
+          "name": "nonces_expires",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "wallet_auth_nonces_nonce_unique": {
+          "name": "wallet_auth_nonces_nonce_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "nonce"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.wallet_balance_checks": {
+      "name": "wallet_balance_checks",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "balance_check_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trigger": {
+          "name": "trigger",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "balance_micro": {
+          "name": "balance_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "slot": {
+          "name": "slot",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "as_of": {
+          "name": "as_of",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "unused_before_micro": {
+          "name": "unused_before_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "withdrawn_micro": {
+          "name": "withdrawn_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unused_after_micro": {
+          "name": "unused_after_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attributable_micro": {
+          "name": "attributable_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "wallet_balance_checks_wallet": {
+          "name": "wallet_balance_checks_wallet",
+          "columns": [
+            {
+              "expression": "wallet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "wallet_balance_checks_wallet_fk": {
+          "name": "wallet_balance_checks_wallet_fk",
+          "tableFrom": "wallet_balance_checks",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "wallet_balance_checks_scope": {
+          "name": "wallet_balance_checks_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "wallet_id",
+            "environment"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "wallet_balance_checks_amounts": {
+          "name": "wallet_balance_checks_amounts",
+          "value": "withdrawn_micro >= 0 and unused_after_micro >= 0 and unused_before_micro - withdrawn_micro = unused_after_micro"
+        },
+        "wallet_balance_checks_attributable": {
+          "name": "wallet_balance_checks_attributable",
+          "value": "attributable_micro >= 0 and attributable_micro <= unused_after_micro\n        and (attributable_micro = 0 or (status = 'reconciled' and attributable_micro <= balance_micro))"
+        },
+        "wallet_balance_checks_reconciled": {
+          "name": "wallet_balance_checks_reconciled",
+          "value": "status not in ('reconciled', 'shortfall') or (balance_micro is not null and as_of is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.wallet_monitors": {
+      "name": "wallet_monitors",
+      "schema": "",
+      "columns": {
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "balance_check_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "balance_micro": {
+          "name": "balance_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "as_of": {
+          "name": "as_of",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attributable_micro": {
+          "name": "attributable_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cursor": {
+          "name": "cursor",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failures": {
+          "name": "failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reconciled_at": {
+          "name": "reconciled_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_check_id": {
+          "name": "last_check_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "wallet_monitors_checked": {
+          "name": "wallet_monitors_checked",
+          "columns": [
+            {
+              "expression": "checked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "wallet_monitors_wallet_fk": {
+          "name": "wallet_monitors_wallet_fk",
+          "tableFrom": "wallet_monitors",
+          "tableTo": "wallets",
+          "columnsFrom": [
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "wallet_monitors_check_fk": {
+          "name": "wallet_monitors_check_fk",
+          "tableFrom": "wallet_monitors",
+          "tableTo": "wallet_balance_checks",
+          "columnsFrom": [
+            "last_check_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.wallet_outflows": {
+      "name": "wallet_outflows",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "wallet_id": {
+          "name": "wallet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ref": {
+          "name": "ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "outflow_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "funding_id": {
+          "name": "funding_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trade_id": {
+          "name": "trade_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "amount_micro": {
+          "name": "amount_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_proceeds_micro": {
+          "name": "from_proceeds_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slot": {
+          "name": "slot",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "balance_check_id": {
+          "name": "balance_check_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "wallet_outflows_funding_once": {
+          "name": "wallet_outflows_funding_once",
+          "columns": [
+            {
+              "expression": "funding_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "funding_id is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "wallet_outflows_trade_once": {
+          "name": "wallet_outflows_trade_once",
+          "columns": [
+            {
+              "expression": "trade_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "trade_id is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "wallet_outflows_check_fk": {
+          "name": "wallet_outflows_check_fk",
+          "tableFrom": "wallet_outflows",
+          "tableTo": "wallet_balance_checks",
+          "columnsFrom": [
+            "balance_check_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "wallet_outflows_funding_fk": {
+          "name": "wallet_outflows_funding_fk",
+          "tableFrom": "wallet_outflows",
+          "tableTo": "card_fundings",
+          "columnsFrom": [
+            "funding_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "wallet_outflows_trade_fk": {
+          "name": "wallet_outflows_trade_fk",
+          "tableFrom": "wallet_outflows",
+          "tableTo": "trades",
+          "columnsFrom": [
+            "trade_id",
+            "wallet_id",
+            "environment"
+          ],
+          "columnsTo": [
+            "id",
+            "wallet_id",
+            "environment"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "wallet_outflows_once": {
+          "name": "wallet_outflows_once",
+          "nullsNotDistinct": false,
+          "columns": [
+            "wallet_id",
+            "ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "wallet_outflows_amounts": {
+          "name": "wallet_outflows_amounts",
+          "value": "amount_micro > 0 and from_proceeds_micro >= 0 and from_proceeds_micro <= amount_micro"
+        },
+        "wallet_outflows_kind": {
+          "name": "wallet_outflows_kind",
+          "value": "(kind = 'card_funding') = (funding_id is not null) and (kind = 'trade') = (trade_id is not null) and (kind = 'external' or from_proceeds_micro = 0)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.wallets": {
+      "name": "wallets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "environment",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "wallet_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retired_at": {
+          "name": "retired_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "wallets_one_active": {
+          "name": "wallets_one_active",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "environment",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "retired_at is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "wallets_user_id_users_id_fk": {
+          "name": "wallets_user_id_users_id_fk",
+          "tableFrom": "wallets",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "wallets_address_environment": {
+          "name": "wallets_address_environment",
+          "nullsNotDistinct": false,
+          "columns": [
+            "environment",
+            "address"
+          ]
+        },
+        "wallets_id_environment": {
+          "name": "wallets_id_environment",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "environment"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "wallets_demo_kind": {
+          "name": "wallets_demo_kind",
+          "value": "(kind = 'demo') = (environment = 'demo')"
+        },
+        "wallets_verified": {
+          "name": "wallets_verified",
+          "value": "kind = 'demo' or verified_at is not null"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.allocation_kind": {
+      "name": "allocation_kind",
+      "schema": "public",
+      "values": [
+        "principal",
+        "fee"
+      ]
+    },
+    "public.attribution_status": {
+      "name": "attribution_status",
+      "schema": "public",
+      "values": [
+        "pending",
+        "attributed",
+        "partial",
+        "unattributed",
+        "unable_to_verify"
+      ]
+    },
+    "public.balance_check_status": {
+      "name": "balance_check_status",
+      "schema": "public",
+      "values": [
+        "reconciled",
+        "shortfall",
+        "incomplete",
+        "unavailable"
+      ]
+    },
+    "public.card_status": {
+      "name": "card_status",
+      "schema": "public",
+      "values": [
+        "active",
+        "frozen",
+        "closed"
+      ]
+    },
+    "public.environment": {
+      "name": "environment",
+      "schema": "public",
+      "values": [
+        "demo",
+        "sandbox",
+        "live"
+      ]
+    },
+    "public.evidence_status": {
+      "name": "evidence_status",
+      "schema": "public",
+      "values": [
+        "verified_solana",
+        "confirmed_vibed",
+        "reported_vibed",
+        "pending",
+        "unable_to_verify",
+        "sandbox_test",
+        "sample"
+      ]
+    },
+    "public.funding_status": {
+      "name": "funding_status",
+      "schema": "public",
+      "values": [
+        "reserved",
+        "processing",
+        "unknown",
+        "confirmed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "public.ledger_entry_type": {
+      "name": "ledger_entry_type",
+      "schema": "public",
+      "values": [
+        "proceeds_recorded",
+        "reserve",
+        "release",
+        "commit",
+        "fee_spent",
+        "redeploy",
+        "consume",
+        "restore",
+        "return",
+        "withdraw",
+        "set_aside",
+        "put_back"
+      ]
+    },
+    "public.operation_check_status": {
+      "name": "operation_check_status",
+      "schema": "public",
+      "values": [
+        "scheduled",
+        "settled",
+        "needs_review"
+      ]
+    },
+    "public.operation_kind": {
+      "name": "operation_kind",
+      "schema": "public",
+      "values": [
+        "trade",
+        "card_funding"
+      ]
+    },
+    "public.outflow_kind": {
+      "name": "outflow_kind",
+      "schema": "public",
+      "values": [
+        "external",
+        "card_funding",
+        "trade"
+      ]
+    },
+    "public.provider_event_status": {
+      "name": "provider_event_status",
+      "schema": "public",
+      "values": [
+        "received",
+        "processed",
+        "ignored"
+      ]
+    },
+    "public.purchase_status": {
+      "name": "purchase_status",
+      "schema": "public",
+      "values": [
+        "pending",
+        "completed",
+        "declined"
+      ]
+    },
+    "public.receipt_status": {
+      "name": "receipt_status",
+      "schema": "public",
+      "values": [
+        "draft",
+        "published",
+        "unpublished"
+      ]
+    },
+    "public.sale_outcome": {
+      "name": "sale_outcome",
+      "schema": "public",
+      "values": [
+        "verified",
+        "rejected",
+        "ambiguous",
+        "incomplete",
+        "unavailable"
+      ]
+    },
+    "public.trade_side": {
+      "name": "trade_side",
+      "schema": "public",
+      "values": [
+        "sell",
+        "buy"
+      ]
+    },
+    "public.trade_status": {
+      "name": "trade_status",
+      "schema": "public",
+      "values": [
+        "quoted",
+        "signed",
+        "submitted",
+        "confirmed",
+        "finalized",
+        "failed",
+        "cancelled",
+        "expired"
+      ]
+    },
+    "public.wallet_kind": {
+      "name": "wallet_kind",
+      "schema": "public",
+      "values": [
+        "solana",
+        "demo"
+      ]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

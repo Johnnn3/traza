@@ -1,24 +1,33 @@
 import { ReceiptText } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SwitchToDemoButton } from "@/components/demo-tools";
+import { JourneyStrip } from "@/components/journey";
 import { StatusBadge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader, Panel } from "@/components/ui/panel";
 import { Time } from "@/components/ui/time";
+import { currentStep } from "@/lib/journey";
 import { formatFiat } from "@/lib/money";
+import { config } from "@/server/config";
 import { scopeOf } from "@/server/money-trail/ledger";
+import { getSummary } from "@/server/money-trail/queries";
+import { isConnected } from "@/server/providers";
 import { listReceipts } from "@/server/receipts/service";
 import { requireSession } from "@/server/session";
 
 export const metadata: Metadata = { title: "Receipts" };
 
 export default async function ReceiptsPage() {
-  const receipts = await listReceipts(scopeOf(await requireSession()));
+  const scope = scopeOf(await requireSession());
+  const [receipts, summary] = await Promise.all([listReceipts(scope), getSummary(scope)]);
+  const { trading, cards } = isConnected(scope.environment);
+  const step = trading && cards ? currentStep(summary) : null;
   return (
     <>
       <PageHeader title="Receipts" description="Proof of what your sales paid for. Receipts stay private until you publish them." />
+      <JourneyStrip step={step} />
       {receipts.length === 0 ? (
-        <Panel><EmptyState icon={<ReceiptText />} title="No receipts yet" action={<Button asChild><Link href="/trail">Choose a Money Trail</Link></Button>}>Open a Money Trail with an attributed sale, then select Create receipt.</EmptyState></Panel>
+        <Panel><EmptyState icon={<ReceiptText />} title="No receipts yet" action={!step && config().environments.includes("demo") ? <SwitchToDemoButton /> : undefined}>A receipt shows which token sales a purchase is attributed to. You can create one from any Money Trail with an attributed sale.</EmptyState></Panel>
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {receipts.map((r) => (

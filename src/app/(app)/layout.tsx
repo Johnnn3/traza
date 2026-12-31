@@ -21,6 +21,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const options: EnvironmentOption[] = ENVIRONMENTS.map((value) => {
     if (!enabled.includes(value)) return { value, enabled: false, reason: "Not set up on this server" };
     if (value === "sandbox" && !isConnected(value).trading && !isConnected(value).cards) return { value, enabled: false, reason: "Not connected to a provider yet" };
+    if (value === "live" && !session.hasVerifiedWallet) return { value, enabled: false, reason: "Sign in with your Solana wallet to open it", href: "/sign-in?wallet=1" };
     if (value !== "demo" && !session.hasVerifiedWallet) return { value, enabled: false, reason: "Sign in with a Solana wallet to use this" };
     return { value, enabled: true, reason: DESCRIPTION[value] };
   });
