@@ -298,6 +298,38 @@ describe("USDC in a live wallet", () => {
     expect(await lot(sale.id)).toEqual(bucket({ available: usd(59), allocated: usd(40), withdrawn: usd(1) }));
   });
 
+  it("recognises a payment that arrived short at the provider, and doesn't count it as a transfer as well", async () => {
+    const { sale, account } = await sold(usd(100), minutesAgo(60));
+    const funding = await startFunding(session(), { amountMicro: usd(40), expectedFeeMicro: 0n, idempotencyKey: randomUUID() });
+    chain.transfer(account, elsewhere(), usd(25));
+    expect(await check()).toMatchObject({ status: "incomplete", reason: "operation_in_progress" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    provider.fundings.set(funding.id, { state: "unresolved", reason: "Too little arrived.", receivedMicro: usd(25) } satisfies FundingState);
+    expect((await syncFunding(w.scope, funding.id)).status).toBe("unresolved");
+    log.mockRestore();
+    expect(await outflows()).toMatchObject([{ kind: "card_funding", fundingId: funding.id, amountMicro: usd(25), fromProceedsMicro: 0n }]);
+    expect(await lot(sale.id)).toEqual(bucket({ available: usd(75), unresolved: usd(25) }));
+    expect(await check()).toMatchObject({ status: "reconciled", balanceMicro: usd(75), unusedMicro: usd(75), attributableMicro: usd(75) });
+  });
+
+  it("never writes off, or waits for, money that the provider holds", async () => {
+    const { sale, account } = await sold(usd(100), minutesAgo(60));
+    const funding = await startFunding(session(), { amountMicro: usd(40), expectedFeeMicro: 0n, idempotencyKey: randomUUID() });
+    chain.transfer(account, elsewhere(), usd(40));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    provider.fundings.set(funding.id, { state: "unresolved", reason: "The card wasn't credited.", receivedMicro: usd(40) } satisfies FundingState);
+    await syncFunding(w.scope, funding.id);
+    log.mockRestore();
+    // No refund was promised, so a shortage isn't explained away as one that is on its way.
+    chain.accounts.get(account)!.amount -= usd(10);
+    expect(await check()).toMatchObject({ status: "reconciled", balanceMicro: usd(50), attributableMicro: usd(50) });
+    expect(await lot(sale.id)).toEqual(bucket({ available: usd(50), withdrawn: usd(10), unresolved: usd(40) }));
+    // An empty wallet takes everything that was still in it, and nothing else.
+    chain.transfer(account, elsewhere(), usd(50));
+    expect(await check()).toMatchObject({ status: "reconciled", balanceMicro: 0n, attributableMicro: 0n });
+    expect(await lot(sale.id)).toEqual(bucket({ withdrawn: usd(60), unresolved: usd(40) }));
+  });
+
   it("waits for returned money instead of writing it off", async () => {
     const { sale, account } = await sold(usd(100), minutesAgo(60));
     const funding = await fund(w, usd(100), minutesAgo(30));

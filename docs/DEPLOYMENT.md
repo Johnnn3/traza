@@ -156,6 +156,7 @@ It answers 200 when background checks are healthy. It answers 503 when none has 
 | Alert | Raised when | What to do |
 | --- | --- | --- |
 | `operation_needs_review` | A trade or card funding has no outcome after 12 checks | Look the id up at the provider. Once the cause is fixed, run `npm run worker -- --requeue <id>` |
+| `funding_unresolved` | The card provider has the money for a card funding, but the card wasn't credited | Find the payment at the provider and settle it with the customer. TRAZA doesn't return the money by itself |
 | `wallet_not_reconciled` | Six balance checks in a row couldn't be finished | Check the RPC. The alert gives the reason |
 | `job_failing` | Three rounds in a row failed | Check the database |
 | `event_ignored` | A provider event contradicts a settled record | Compare the record with the provider's |
@@ -168,6 +169,14 @@ curl -X POST -H "content-type: application/json" -d '{"text":"TRAZA test alert"}
 ```
 
 Alerts and logs hold record ids and codes. They never hold amounts, wallet addresses or provider messages.
+
+`funding_unresolved` means that a customer is owed money. To list every open case, read the database:
+
+```sql
+select f.id, f.environment, f.provider_ref, f.unresolved_at, sum(a.unresolved_micro) / 1e6 as usdc
+from card_fundings f join allocations a on a.funding_id = f.id
+group by f.id having sum(a.unresolved_micro) > 0 order by f.unresolved_at;
+```
 
 There is no error tracking, no metrics and no dashboard yet.
 

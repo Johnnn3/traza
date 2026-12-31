@@ -1,10 +1,11 @@
 import { and, desc, eq } from "drizzle-orm";
 import { formatUsd, MAX_MICRO, minBig } from "@/lib/money";
+import { raiseAlert } from "../alerts";
 import { audit } from "../audit";
 import type { Session } from "../auth/service";
 import { db, schema } from "../db";
 import { AppError, notFound } from "../errors";
-import { beginFunding, closeFunding, confirmFunding, CONFIRMED_FUNDING_EVIDENCE, isInFlight, markFundingInFlight, type Funding } from "../money-trail/engine";
+import { beginFunding, closeFunding, confirmFunding, CONFIRMED_FUNDING_EVIDENCE, isInFlight, markFundingInFlight, strandFunding, type Funding } from "../money-trail/engine";
 import { scopeOf, type Scope } from "../money-trail/ledger";
 import { cardsProvider } from "../providers";
 import { ProviderRejectedError } from "../trading/provider";
@@ -154,9 +155,11 @@ export async function syncFunding(scope: Scope, id: string): Promise<Funding> {
     .from(cardFundings)
     .where(and(eq(cardFundings.id, id), eq(cardFundings.walletId, scope.walletId), eq(cardFundings.environment, scope.environment)));
   if (!funding) throw notFound("card funding");
-  if (!isInFlight(funding)) return funding;
+  if (!isInFlight(funding) && funding.status !== "unresolved") return funding;
 
   const status = await cardsProvider(scope.environment).getFundingStatus({ fundingId: id, ref: funding.providerRef });
+  // The provider already said that it has this money. Only crediting the card changes that.
+  if (funding.status === "unresolved" && status.state !== "confirmed") return funding;
   let result = funding;
   if (status.state !== "not_found") {
     // Also picks up a reference that a lost response never delivered.
@@ -171,6 +174,15 @@ export async function syncFunding(scope: Scope, id: string): Promise<Funding> {
       feeMicro: status.feeMicro,
       confirmedAt: status.at,
       evidence: CONFIRMED_FUNDING_EVIDENCE[scope.environment],
+    });
+  } else if (status.state === "unresolved") {
+    result = await strandFunding(scope, id, { receivedMicro: status.receivedMicro, reason: status.reason, at: new Date() });
+    await raiseAlert({
+      kind: "funding_unresolved",
+      summary: "the card provider has the money for a card funding that didn't reach the card",
+      environment: scope.environment,
+      entityType: "card_funding",
+      entityId: id,
     });
   } else if (status.state === "failed") {
     result = await closeFunding(scope, id, { status: "failed", reason: status.reason, at: new Date() });

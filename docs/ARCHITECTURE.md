@@ -36,7 +36,7 @@ Trail diagrams share one layout function (`src/lib/flow.ts`). It converts amount
 
 ## Database
 
-PostgreSQL with Drizzle. The schema is `src/server/db/schema.ts`. Migrations `0001_ledger_guards` and `0003_reconciliation_guards` add the triggers.
+PostgreSQL with Drizzle. The schema is `src/server/db/schema.ts`. Migrations `0001_ledger_guards` and `0003_reconciliation_guards` add the triggers, and `0005_unresolved_money` extends the one that checks reversals.
 
 - **Isolation is structural.** Financial tables use composite foreign keys on `(id, wallet_id, environment)`. PostgreSQL refuses an allocation that links two wallets or two environments, even if application code asks for it.
 - **Evidence matches the environment.** Check constraints stop a live row holding `sample`, and a demo row holding `verified_solana`.

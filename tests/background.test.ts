@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSession, startDemoSession, type Session } from "@/server/auth/service";
-import { startFunding } from "@/server/cards/service";
+import { startFunding, syncFunding } from "@/server/cards/service";
 import { db, schema } from "@/server/db";
 import { DemoCardsProvider } from "@/server/demo/cards-provider";
 import { DemoTradingProvider } from "@/server/demo/trading-provider";
@@ -153,6 +153,29 @@ describe("unfinished operations", () => {
     await runBackgroundChecks();
     expect((await funding(f.id)).status).toBe("confirmed");
     expect(await actions(f.id)).toContain("operation.requeued");
+  });
+  it("become unresolved, with one alert, when the provider has the money but didn't credit the card", async () => {
+    const s = await workspace();
+    const scope = scopeOf(s);
+    const before = (await getSummary(scope)).sales;
+    const f = await fund(s);
+    const says = vi.spyOn(DemoCardsProvider.prototype, "getFundingStatus").mockResolvedValue({ state: "unresolved", reason: "The card wasn't credited.", receivedMicro: 10_600_000n });
+    expect((await runBackgroundChecks()).operations.settled).toBe(1);
+    expect(await check(f.id)).toMatchObject({ status: "settled", lastResult: "unresolved" });
+    expect(await actions(f.id)).toContain("funding.unresolved");
+    expect((await getSummary(scope)).sales).toEqual({ ...before, unused: before.unused - 10_600_000n, unresolved: 10_600_000n });
+    expect(alerts).toMatchObject([{ kind: "funding_unresolved", environment: "demo", entityType: "card_funding", entityId: f.id }]);
+    expect(JSON.stringify(alerts)).not.toContain("10600000");
+    await runBackgroundChecks();
+    expect(alerts).toHaveLength(1);
+
+    // A failure reported afterwards doesn't free the money. Crediting the card does move it there.
+    says.mockResolvedValue({ state: "failed", reason: "Declined" });
+    expect((await syncFunding(scope, f.id)).status).toBe("unresolved");
+    says.mockResolvedValue({ state: "confirmed", at: new Date(), creditedMicro: usd(10), feeMicro: 600_000n });
+    expect((await syncFunding(scope, f.id)).status).toBe("confirmed");
+    expect((await getSummary(scope)).sales).toEqual({ ...before, unused: before.unused - 10_600_000n, allocated: before.allocated + usd(10), fees: before.fees + 600_000n });
+    expect(await reconcile(scope)).toEqual([]);
   });
   it("are left to the worker that claimed them, until its claim runs out", async () => {
     const s = await workspace();

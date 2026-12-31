@@ -17,8 +17,8 @@ export const scopeOf = (s: { walletId: string; environment: Environment }): Scop
 
 export type LedgerType = (typeof schema.ledgerTypeEnum.enumValues)[number];
 export type LedgerEntry = typeof ledgerEntries.$inferSelect;
-type SaleBucket = "availableMicro" | "reservedMicro" | "allocatedMicro" | "consumedMicro" | "feesMicro" | "redeployedMicro" | "withdrawnMicro" | "setAsideMicro";
-type AllocationBucket = "reservedMicro" | "heldMicro" | "consumedMicro" | "releasedMicro" | "setAsideMicro";
+type SaleBucket = "availableMicro" | "reservedMicro" | "allocatedMicro" | "consumedMicro" | "feesMicro" | "redeployedMicro" | "withdrawnMicro" | "setAsideMicro" | "unresolvedMicro";
+type AllocationBucket = "reservedMicro" | "heldMicro" | "consumedMicro" | "releasedMicro" | "setAsideMicro" | "unresolvedMicro";
 
 /**
  * How each entry type moves money between buckets. This table is the whole
@@ -42,6 +42,11 @@ export const MOVEMENTS: Record<
   // Card credit a purchase with no USD figure may have used, and its release once that is known.
   set_aside: { sale: ["allocatedMicro", "setAsideMicro"], allocation: ["heldMicro", "setAsideMicro"] },
   put_back: { sale: ["setAsideMicro", "allocatedMicro"], allocation: ["setAsideMicro", "heldMicro"] },
+  // Money the provider received without crediting the card. It never becomes available again: `unstrand`
+  // is posted only together with the `commit` or `fee_spent` that puts it on the card after all, and the
+  // database refuses to release any amount that was ever stranded.
+  strand: { sale: ["reservedMicro", "unresolvedMicro"], allocation: ["reservedMicro", "unresolvedMicro"] },
+  unstrand: { sale: ["unresolvedMicro", "reservedMicro"], allocation: ["unresolvedMicro", "reservedMicro"] },
 };
 
 const bucketsOf = <K extends "sale" | "allocation">(kind: K) =>

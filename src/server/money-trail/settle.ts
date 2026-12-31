@@ -11,7 +11,10 @@ type Purchase = typeof cardPurchases.$inferSelect;
 type Refund = typeof refunds.$inferSelect;
 type Reversal = typeof reversals.$inferSelect;
 
-/** A funding in one of these states may still turn out to have put credit on the card. */
+/**
+ * A funding in one of these states may already have put credit on the card.
+ * "unresolved" isn't one of them: the provider said that the card didn't get it.
+ */
 export const FUNDING_IN_FLIGHT = ["reserved", "processing", "unknown"] as const;
 
 /* ---------- restoring what a purchase used ---------- */
@@ -198,6 +201,7 @@ export type SettleTrigger =
   | "purchase_reversed"
   | "refund_recorded"
   | "funding_confirmed"
+  | "funding_unresolved"
   | "funding_closed";
 
 /**
@@ -207,7 +211,7 @@ export type SettleTrigger =
  * is worked out from the ledger, so a second run finds nothing to do.
  *
  * - Links already made never move. New credit only fills what is still missing.
- * - A purchase waits, visibly pending, while an earlier funding is unresolved.
+ * - A purchase waits, visibly pending, while an earlier funding has no outcome.
  * - A purchase with no USD figure sets aside all the credit it could have used,
  *   so nothing later is attributed to money it may already have spent.
  *
@@ -294,7 +298,7 @@ export async function settleCard(tx: Tx, scope: Scope, cardId: string, input: { 
       // Reversed without a known USD amount: the credit can't be given back, so don't take any more.
       let left = reversal && reversal.amountMicro === null ? 0n : purchase.usdMicro - sumBig(consumed().map((u) => u.amountMicro));
       for (const line of lines) {
-        // Credit from before the unresolved funding is used first whatever its outcome, so it's safe to match now.
+        // Credit from before the unfinished funding is used first whatever its outcome, so it's safe to match now.
         if (left === 0n || line.confirmedAt > time || (waitingFor !== null && line.confirmedAt > waitingFor)) break;
         const amount = minBig(left, usableAt(line, time));
         if (amount === 0n) continue;

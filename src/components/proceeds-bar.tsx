@@ -7,6 +7,7 @@ type Buckets = {
   reservedMicro: bigint;
   allocatedMicro: bigint;
   setAsideMicro: bigint;
+  unresolvedMicro: bigint;
   consumedMicro: bigint;
   feesMicro: bigint;
   redeployedMicro: bigint;
@@ -24,6 +25,7 @@ const PARTS: { key: keyof Buckets; label: string; className: string; meaning: st
   { key: "allocatedMicro", label: "On card", className: "bg-funding", meaning: "Added to your card and not spent yet." },
   // Stripes mean TRAZA can't say more: card credit that may be spent, and USDC that went elsewhere.
   { key: "setAsideMicro", label: "Set aside", className: "bg-[repeating-linear-gradient(135deg,var(--funding)_0_2px,transparent_2px_4px)]", meaning: "On your card, but a purchase with no USD figure may have used it." },
+  { key: "unresolvedMicro", label: "Unresolved", className: "bg-[repeating-linear-gradient(135deg,var(--bad)_0_2px,transparent_2px_4px)]", meaning: "The card provider received it, but it didn't reach your card. You can't use it until that's resolved." },
   { key: "consumedMicro", label: "Spent", className: "bg-purchase", meaning: "Used for purchases with your card." },
   { key: "feesMicro", label: "Fees", className: "bg-muted-mark", meaning: "Paid when you added funds to your card." },
   { key: "redeployedMicro", label: "Reused for trades", className: "bg-ink-3", meaning: "Used to buy tokens, so it can't go on your card." },

@@ -14,6 +14,7 @@ export const STATUS: Record<string, { label: string; tone: Tone }> = {
   pending: { label: "Pending", tone: "warn" },
   declined: { label: "Declined", tone: "bad" },
   failed: { label: "Failed", tone: "bad" },
+  unresolved: { label: "Unresolved", tone: "bad" },
   cancelled: { label: "Cancelled", tone: "note" },
   draft: { label: "Private draft", tone: "note" },
   published: { label: "Public", tone: "good" },
@@ -33,6 +34,8 @@ export const LEDGER: Record<string, { label: string; explain: string }> = {
   withdraw: { label: "Left the wallet", explain: "This USDC went elsewhere, so it can't fund a card" },
   set_aside: { label: "Set aside", explain: "A purchase with no USD figure may have used this credit" },
   put_back: { label: "Put back", explain: "Credit set aside earlier became usable again" },
+  strand: { label: "Unresolved", explain: "The card provider received this, but it didn't reach the card" },
+  unstrand: { label: "Resolved", explain: "The card provider credited the card after all" },
 };
 
 /** Why TRAZA's Solana connection couldn't answer a question. */

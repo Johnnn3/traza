@@ -2,7 +2,7 @@ import type { Environment } from "@/lib/evidence";
 import { config } from "./config";
 
 export type Alert = {
-  kind: "operation_needs_review" | "event_ignored" | "wallet_not_reconciled" | "job_failing" | "transaction_mismatch";
+  kind: "operation_needs_review" | "funding_unresolved" | "event_ignored" | "wallet_not_reconciled" | "job_failing" | "transaction_mismatch";
   summary: string;
   environment?: Environment;
   entityType?: string;

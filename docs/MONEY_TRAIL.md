@@ -8,7 +8,7 @@ The engine is `src/server/money-trail/engine.ts`. In the same folder, `ledger.ts
 
 A sale is recorded only after its trade is finalized, using the net USDC actually received. A quote is never used. These are **sale proceeds**, not profit, because TRAZA doesn't know the cost basis.
 
-Each sale is a lot. Its net proceeds are always split across eight buckets:
+Each sale is a lot. Its net proceeds are always split across nine buckets:
 
 | Bucket | Meaning |
 | --- | --- |
@@ -20,6 +20,7 @@ Each sale is a lot. Its net proceeds are always split across eight buckets:
 | Redeployed | Spent buying tokens |
 | Withdrawn | Left the wallet outside TRAZA |
 | Set aside | On the card, but possibly spent by a purchase with no USD figure |
+| Unresolved | Received by the card provider, but never credited to the card. See [Money the provider holds](#money-the-provider-holds) |
 
 ## Ledger entries
 
@@ -37,6 +38,8 @@ Each sale is a lot. Its net proceeds are always split across eight buckets:
 | `withdraw` | Available to Withdrawn | |
 | `set_aside` | Allocated to Set aside | |
 | `put_back` | Set aside to Allocated | `set_aside` |
+| `strand` | Reserved to Unresolved | |
+| `unstrand` | Unresolved to Reserved | `strand` |
 
 Buckets change only in the transaction that appends the entry. `reconcile()` replays the ledger and reports any difference.
 
@@ -92,7 +95,7 @@ When a funding begins, lots are used in order of sale time, earliest first. A lo
 - it has available proceeds, and a balance check has just confirmed them;
 - its evidence is `verified_solana` in Live, `sandbox_test` in Sandbox or `sample` in Demo.
 
-Which sale pays is fixed when the funding starts. While an earlier funding is unresolved, the proceeds held for it can't be used.
+Which sale pays is fixed when the funding starts. While an earlier funding has no outcome, the proceeds reserved for it can't be used.
 
 The card credit is covered first, then the fee. Any shortfall becomes a slice marked "no recorded sale".
 
@@ -101,11 +104,24 @@ The card credit is covered first, then the fee. Any shortfall becomes a slice ma
 | Provider's answer | What happens |
 | --- | --- |
 | Confirmed | Slices are committed up to the confirmed credit and fee. Any excess is released |
-| Definitely failed | Everything reserved is released |
+| Definitely failed, and the provider never received the money or has sent it back | Everything reserved is released |
+| Failed or underpaid, and the provider has the money | What it received becomes unresolved. The rest is released |
 | Unknown or timed out | Nothing is released until the provider gives an answer |
 | Never received, after 2 minutes | Treated as failed |
 
 If more is credited than was reserved, the extra has no recorded sale.
+
+### Money the provider holds
+
+A customer can pay for a card load that then fails, or send too little. Vibed keeps that money in TRAZA's API balance. It has left the wallet and it isn't on the card, so it gets a status and a bucket of its own: **unresolved**.
+
+- **It is never shown or used as available.** It can't fund a card, pay for a purchase, be set aside, or count as a transfer out of the wallet. No entry leads from Unresolved to Available. The database also refuses to release any amount that was ever stranded, even if the engine is bypassed.
+- **Which part is unresolved.** What the provider received, card credit before the fee and earliest sale first. If it doesn't say how much, all of it counts. Whatever it didn't receive never left the wallet, so it is released.
+- **Later purchases stop waiting for it.** They use the next load that reaches the card.
+- **The only way out is onto the card.** If the provider confirms later that it credited the card, `unstrand` and the usual `commit` and `fee_spent` are posted together, for the confirmed amounts only. The credit counts from that moment.
+- **A refund to the wallet isn't recorded yet**, because no refund policy is confirmed. That will need an entry of its own.
+
+An operator is alerted each time. TRAZA records what is owed, but doesn't pay it back.
 
 ## Purchases
 
@@ -173,6 +189,6 @@ Evidence says how well an event is known. Attribution says how it links to sales
 3. **Proceeds leave the wallet before other USDC,** oldest sale first. This can understate attribution but never overstates it.
 4. **A debit is recognised by its reference or exact amount.** If a provider supplies neither, TRAZA counts it as an outside transfer. That understates too.
 5. **Setting aside all usable credit for an unpriced purchase is deliberately cautious.** Purchases that follow may show as unattributed until the figure arrives.
-6. **An operation whose outcome stays unknown can block attribution** for that wallet until it is resolved.
+6. **An operation whose outcome stays unknown can block attribution** for that wallet until it is settled.
 7. **Published receipts are live views.** A later refund or late USD figure changes them.
 8. **Displayed amounts round down to the cent.** Parts can appear one cent short of their total. The ledger is exact.

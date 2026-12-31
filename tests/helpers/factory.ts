@@ -118,10 +118,11 @@ export const lot = async (id: string) => {
     redeployed: s!.redeployedMicro,
     withdrawn: s!.withdrawnMicro,
     setAside: s!.setAsideMicro,
+    unresolved: s!.unresolvedMicro,
   };
 };
 export const bucket = (over: Partial<Awaited<ReturnType<typeof lot>>>) => ({
-  available: 0n, reserved: 0n, allocated: 0n, consumed: 0n, fees: 0n, redeployed: 0n, withdrawn: 0n, setAside: 0n, ...over,
+  available: 0n, reserved: 0n, allocated: 0n, consumed: 0n, fees: 0n, redeployed: 0n, withdrawn: 0n, setAside: 0n, unresolved: 0n, ...over,
 });
 export const slices = (fundingId: string) =>
   db().select().from(schema.allocations).where(eq(schema.allocations.fundingId, fundingId)).orderBy(schema.allocations.position);

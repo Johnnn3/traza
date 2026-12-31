@@ -18,6 +18,7 @@ export default async function FundingPage({ params }: PageProps<"/card/fundings/
   const session = await requireSession();
   const { funding: f, slices, reversals } = await loadOr404((await params).id, (id) => getFunding(scopeOf(session), id));
   const unspent = sumBig(slices.filter((s) => s.slice.kind === "principal").map((s) => s.slice.heldMicro));
+  const unresolved = sumBig(slices.map((s) => s.slice.unresolvedMicro));
   return (
     <>
       <PageHeader
@@ -25,7 +26,12 @@ export default async function FundingPage({ params }: PageProps<"/card/fundings/
         title={`Card funding of ${formatUsd(f.creditedMicro ?? f.requestedMicro)}`}
         action={<><StatusBadge status={f.status} /><EvidenceBadge status={f.evidence} /></>}
       />
-      {f.failureReason && <Notice tone="bad" className="mb-5">{f.failureReason} Reserved proceeds were released.</Notice>}
+      {(f.status === "failed" || f.status === "cancelled") && f.failureReason && <Notice tone="bad" className="mb-5">{f.failureReason} Reserved proceeds were released.</Notice>}
+      {f.status === "unresolved" && (
+        <Notice tone="bad" className="mb-5">
+          {f.failureReason} The card provider has this money, and it didn&apos;t reach your card. You can&apos;t use it, and TRAZA can&apos;t say yet whether it will be returned. It isn&apos;t counted as unused proceeds or card credit.
+        </Notice>
+      )}
       {f.status === "unknown" && <Notice tone="warn" className="mb-5">The provider hasn&apos;t confirmed the outcome. The proceeds stay reserved until it does.</Notice>}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
         <Panel>
@@ -36,7 +42,10 @@ export default async function FundingPage({ params }: PageProps<"/card/fundings/
             <Row label="Confirmed credit" strong>{f.creditedMicro === null ? "Not confirmed" : formatUsd(f.creditedMicro)}</Row>
             <Row label="Confirmed fee">{f.actualFeeMicro === null ? "Not confirmed" : formatUsd(f.actualFeeMicro)}</Row>
             {f.returnedMicro > 0n && <Row label="Returned to wallet">{formatUsd(f.returnedMicro)}</Row>}
+            {f.unresolvedAt && <Row label="Received by the provider">{f.receivedMicro === null ? "Amount not reported" : formatUsd(f.receivedMicro)}</Row>}
+            {unresolved > 0n && <Row label="Unresolved" strong>{formatUsd(unresolved)}</Row>}
             <Row label="Started"><Time at={f.initiatedAt} /></Row>
+            {f.unresolvedAt && <Row label="Found unresolved"><Time at={f.unresolvedAt} /></Row>}
             {f.confirmedAt && <Row label="Confirmed"><Time at={f.confirmedAt} /></Row>}
             {f.providerRef && <Row label={f.environment === "demo" ? "Sample reference" : "Provider reference"}><Reference value={f.providerRef} label="funding reference" /></Row>}
           </Rows>
@@ -57,7 +66,7 @@ export default async function FundingPage({ params }: PageProps<"/card/fundings/
                   <div className="text-right">
                     <p className="font-semibold">{formatUsd(slice.amountMicro)}</p>
                     <p className="text-[13px] text-ink-3">
-                      {[slice.reservedMicro && `${formatUsd(slice.reservedMicro)} reserved`, slice.heldMicro && `${formatUsd(slice.heldMicro)} on card`, slice.setAsideMicro && `${formatUsd(slice.setAsideMicro)} set aside`, slice.consumedMicro && `${formatUsd(slice.consumedMicro)} ${slice.kind === "fee" ? "paid" : "spent"}`, slice.releasedMicro && `${formatUsd(slice.releasedMicro)} given back`].filter(Boolean).join(", ")}
+                      {[slice.reservedMicro && `${formatUsd(slice.reservedMicro)} reserved`, slice.heldMicro && `${formatUsd(slice.heldMicro)} on card`, slice.setAsideMicro && `${formatUsd(slice.setAsideMicro)} set aside`, slice.unresolvedMicro && `${formatUsd(slice.unresolvedMicro)} unresolved`, slice.consumedMicro && `${formatUsd(slice.consumedMicro)} ${slice.kind === "fee" ? "paid" : "spent"}`, slice.releasedMicro && `${formatUsd(slice.releasedMicro)} given back`].filter(Boolean).join(", ")}
                     </p>
                   </div>
                 </li>

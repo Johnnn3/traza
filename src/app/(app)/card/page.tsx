@@ -54,12 +54,16 @@ export default async function CardPage() {
             <Rows className="mt-3 border-t">
               <Row label="Attributed to sales">{formatUsd(attributed)}</Row>
               {summary.card.setAside > 0n && <Row label="Set aside">{formatUsd(summary.card.setAside)}</Row>}
+              {summary.card.unresolved > 0n && <Row label="Unresolved, not on this card">{formatUsd(summary.card.unresolved)}</Row>}
               <Row label="Currency">{card.currency}</Row>
               <Row label="Status">{card.status === "active" ? "Active" : card.status === "frozen" ? "Frozen" : "Closed"}</Row>
               <Row label="Card number">•••• {card.last4}</Row>
             </Rows>
             {summary.card.setAside > 0n && (
               <Notice className="mt-3">A purchase had no USD figure, so TRAZA can&apos;t tell how much of your credit it used. The credit that was on the card at the time is set aside until the provider supplies one. Funds you add now aren&apos;t affected.</Notice>
+            )}
+            {summary.card.unresolved > 0n && (
+              <Notice tone="bad" className="mt-3">The card provider received {formatUsd(summary.card.unresolved)} that didn&apos;t reach your card. You can&apos;t use it, and it isn&apos;t counted in your card balance or your unused proceeds. See which funding it belongs to under Funding.</Notice>
             )}
             <div className="mt-3 space-y-3">
               {cardsProvider(session.environment).canFreeze && card.status !== "closed" && <FreezeButton frozen={card.status === "frozen"} />}

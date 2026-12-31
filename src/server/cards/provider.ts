@@ -24,7 +24,10 @@ export type FundingState =
       /** The provider can't say yet. Reservations must stay in place. */
       | { state: "unknown" }
       | { state: "confirmed"; at: Date; creditedMicro: bigint; feeMicro: bigint }
+      /** Definitely not credited, and the provider never received the money or has already sent it back. */
       | { state: "failed"; reason: string }
+      /** Not credited, but the provider has the money. `receivedMicro` is null when it doesn't say how much. */
+      | { state: "unresolved"; reason: string; receivedMicro: bigint | null }
     ));
 
 export interface CardsProvider {

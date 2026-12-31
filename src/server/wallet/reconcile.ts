@@ -148,7 +148,7 @@ async function loadSpending(tx: Tx, scope: Scope, until: Date): Promise<Spending
         and(
           eq(cardFundings.walletId, scope.walletId),
           lte(cardFundings.initiatedAt, until),
-          or(inArray(cardFundings.status, [...FUNDING_IN_FLIGHT]), and(inArray(cardFundings.status, ["confirmed", "failed"]), isNull(walletOutflows.id))),
+          or(inArray(cardFundings.status, [...FUNDING_IN_FLIGHT]), and(inArray(cardFundings.status, ["confirmed", "failed", "unresolved"]), isNull(walletOutflows.id))),
         ),
       )
       .orderBy(asc(cardFundings.initiatedAt)),
@@ -170,10 +170,11 @@ async function loadSpending(tx: Tx, scope: Scope, until: Date): Promise<Spending
     ...fundings.map(({ funding: f, seen }): Spending => ({
       kind: "card_funding",
       id: f.id,
-      amountMicro: f.status === "confirmed" ? f.creditedMicro! + f.actualFeeMicro! : f.requestedMicro + f.estimatedFeeMicro,
+      // What the provider said it received is what left the wallet, whatever became of it afterwards.
+      amountMicro: f.receivedMicro ?? (f.status === "confirmed" ? f.creditedMicro! + f.actualFeeMicro! : f.requestedMicro + f.estimatedFeeMicro),
       startedAt: f.initiatedAt,
-      endedAt: f.status === "confirmed" ? f.confirmedAt : f.status === "failed" ? f.updatedAt : null,
-      state: f.status === "confirmed" ? "done" : f.status === "failed" ? "failed" : "in_flight",
+      endedAt: f.status === "confirmed" ? f.confirmedAt : f.status === "unresolved" ? f.unresolvedAt : f.status === "failed" ? f.updatedAt : null,
+      state: f.status === "confirmed" || f.status === "unresolved" ? "done" : f.status === "failed" ? "failed" : "in_flight",
       refs: [f.providerRef],
       exact: false,
       seen: seen !== null,
@@ -221,7 +222,10 @@ function explain(outflows: Outflow[], spending: Spending[]): { outflow: Outflow;
   return explained;
 }
 
-/** Whether a returned or failed card funding may still be paying USDC back into the wallet. */
+/**
+ * Whether a returned or failed card funding may still be paying USDC back into
+ * the wallet. An unresolved one isn't: no refund has been promised.
+ */
 async function moneyOnItsWay(tx: Tx, scope: Scope): Promise<boolean> {
   const since = new Date(Date.now() - IN_TRANSIT_MS);
   const [returned] = await tx

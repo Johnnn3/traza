@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, lt, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Environment, EvidenceStatus } from "@/lib/evidence";
 import { minBig, sumBig } from "@/lib/money";
 import { AppError, notFound } from "../errors";
@@ -267,13 +268,17 @@ async function lockedFunding(tx: Tx, scope: Scope, fundingId: string) {
   return funding;
 }
 
-const slicesOf = (tx: Tx, scope: Scope, fundingId: string) =>
-  tx
-    .select({ slice: allocations, reserveEntryId: ledgerEntries.id })
+/** A funding's slices in order, each with the entry that reserved it and the one that stranded it, if any. */
+const slicesOf = (tx: Tx, scope: Scope, fundingId: string) => {
+  const strand = alias(ledgerEntries, "strand");
+  return tx
+    .select({ slice: allocations, reserveEntryId: ledgerEntries.id, strandEntryId: strand.id })
     .from(allocations)
     .innerJoin(ledgerEntries, and(eq(ledgerEntries.allocationId, allocations.id), eq(ledgerEntries.type, "reserve")))
+    .leftJoin(strand, and(eq(strand.allocationId, allocations.id), eq(strand.type, "strand")))
     .where(and(eq(allocations.fundingId, fundingId), inScope(allocations, scope)))
     .orderBy(asc(allocations.position));
+};
 
 /**
  * The provider accepted the request, or we can't tell whether it did.
@@ -296,7 +301,11 @@ export async function markFundingInFlight(scope: Scope, fundingId: string, input
   }, outer);
 }
 
-/** Settles against the amounts the provider confirmed, which can differ from the estimate. */
+/**
+ * Settles against the amounts the provider confirmed, which can differ from the
+ * estimate. Also resolves a funding the provider had been holding: only what it
+ * now says reached the card leaves the unresolved bucket, and the rest stays.
+ */
 export async function confirmFunding(
   scope: Scope,
   fundingId: string,
@@ -315,12 +324,16 @@ export async function confirmFunding(
     for (const [kind, target] of [["principal", input.creditedMicro], ["fee", input.feeMicro]] as const) {
       const type = kind === "principal" ? "commit" : "fee_spent";
       let left = target;
-      for (const { slice, reserveEntryId } of slices.filter((s) => s.slice.kind === kind)) {
-        const keep = minBig(left, slice.reservedMicro);
-        left -= keep;
+      for (const { slice, reserveEntryId, strandEntryId } of slices.filter((s) => s.slice.kind === kind)) {
         const base = { saleProceedsId: slice.saleProceedsId, allocationId: slice.id, fundingId, occurredAt: input.confirmedAt };
+        // An unresolved slice has nothing reserved, so nothing of it can end up being released below.
+        const resolved = minBig(left, slice.unresolvedMicro);
+        if (resolved > 0n) await post(tx, scope, { ...base, type: "unstrand", amountMicro: resolved, reversesId: strandEntryId, idempotencyKey: `unstrand:${slice.id}` });
+        const reserved = slice.reservedMicro + resolved;
+        const keep = minBig(left, reserved);
+        left -= keep;
         if (keep > 0n) await post(tx, scope, { ...base, type, amountMicro: keep, idempotencyKey: `${type}:${slice.id}` });
-        const excess = slice.reservedMicro - keep;
+        const excess = reserved - keep;
         if (excess > 0n) {
           await post(tx, scope, { ...base, type: "release", amountMicro: excess, reversesId: reserveEntryId, idempotencyKey: `release:${slice.id}` });
         }
@@ -349,12 +362,64 @@ export async function confirmFunding(
   }, outer);
 }
 
-/** Releases every reservation. Call only when the provider's answer is definitive. */
+/**
+ * The provider has the money, but the card wasn't credited: the load failed
+ * after it was paid, or too little arrived. What the provider received leaves
+ * every usable balance, card credit before the fee and earliest sale first.
+ * Whatever it didn't receive never left the wallet, so that part is released.
+ *
+ * Nothing says yet that a provider returns this money, so it never becomes
+ * available again. If the card is credited after all, `confirmFunding` moves it
+ * there.
+ */
+export async function strandFunding(
+  scope: Scope,
+  fundingId: string,
+  input: { /** Null when the provider doesn't say. Then all of it counts as received. */ receivedMicro: bigint | null; reason: string; at: Date },
+  outer?: Tx,
+) {
+  if (input.receivedMicro !== null && input.receivedMicro <= 0n) throw new AppError("validation", "The amount the provider received must be greater than zero.");
+  return withWalletLock(scope, async (tx) => {
+    const funding = await lockedFunding(tx, scope, fundingId);
+    if (funding.status === "unresolved") {
+      if (funding.receivedMicro === input.receivedMicro) return funding;
+      throw new AppError("conflict", "The provider now reports a different amount for money it already holds.");
+    }
+    if (!isInFlight(funding)) throw new AppError("conflict", `This funding was already ${funding.status}, so its money can't be recorded as held by the provider.`);
+    const slices = await slicesOf(tx, scope, fundingId);
+    let left = input.receivedMicro ?? sumBig(slices.map((s) => s.slice.reservedMicro));
+    // By position, which puts the card credit before the fee and the earliest sale first.
+    for (const { slice, reserveEntryId } of slices) {
+      const base = { saleProceedsId: slice.saleProceedsId, allocationId: slice.id, fundingId, occurredAt: input.at };
+      const received = minBig(left, slice.reservedMicro);
+      left -= received;
+      if (received > 0n) await post(tx, scope, { ...base, type: "strand", amountMicro: received, idempotencyKey: `strand:${slice.id}` });
+      const unsent = slice.reservedMicro - received;
+      if (unsent > 0n) await post(tx, scope, { ...base, type: "release", amountMicro: unsent, reversesId: reserveEntryId, idempotencyKey: `release:${slice.id}` });
+    }
+    if (left > 0n) {
+      // The provider received more than we reserved. Don't guess which sale paid for it.
+      const slice = await reserveSlice(tx, scope, { fundingId, saleProceedsId: null, kind: "principal", position: slices.length, amountMicro: left, at: input.at });
+      await post(tx, scope, { type: "strand", amountMicro: left, allocationId: slice.id, fundingId, occurredAt: input.at, idempotencyKey: `strand:${slice.id}` });
+    }
+    const [updated] = await tx
+      .update(cardFundings)
+      .set({ status: "unresolved", receivedMicro: input.receivedMicro, unresolvedAt: input.at, failureReason: input.reason, updatedAt: new Date() })
+      .where(eq(cardFundings.id, fundingId))
+      .returning();
+    // The card didn't get this credit, so purchases that were waiting to find out stop waiting.
+    await settleCard(tx, scope, funding.cardId, { since: null, trigger: "funding_unresolved" });
+    return updated!;
+  }, outer);
+}
+
+/** Releases every reservation. Call only when the provider's answer is definitive and it never received the money. */
 export async function closeFunding(scope: Scope, fundingId: string, input: { status: "failed" | "cancelled"; reason: string; at: Date }, outer?: Tx) {
   return withWalletLock(scope, async (tx) => {
     const funding = await lockedFunding(tx, scope, fundingId);
     if (funding.status === "failed" || funding.status === "cancelled") return funding;
     if (funding.status === "confirmed") throw new AppError("conflict", "This funding is confirmed. Undo it with a reversal instead.");
+    if (funding.status === "unresolved") throw new AppError("conflict", "The provider has this money, so it can't be released.");
     if (input.status === "cancelled" && funding.status !== "reserved") {
       throw new AppError("conflict", "This funding was already sent to the provider, so it can't be cancelled.");
     }

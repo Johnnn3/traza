@@ -226,6 +226,7 @@ async function apply(tx: Tx, scope: Scope, cardId: string, event: z.output<typeo
     case "funding.failed": {
       const f = await fundingFor(event.funding);
       if (f.status === "confirmed") return { entityId: f.id, conflict: "reported as failed after it was confirmed" };
+      if (f.status === "unresolved") return { entityId: f.id, conflict: "reported as failed after the provider said that it has the money" };
       await closeFunding(scope, f.id, { status: "failed", reason: event.funding.reason, at: common.occurredAt }, tx);
       return { entityId: f.id };
     }

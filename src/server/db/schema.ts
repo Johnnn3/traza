@@ -60,6 +60,7 @@ export const fundingStatusEnum = pgEnum("funding_status", [
   "confirmed",
   "failed",
   "cancelled",
+  "unresolved",
 ]);
 export const purchaseStatusEnum = pgEnum("purchase_status", ["pending", "completed", "declined"]);
 export const allocationKindEnum = pgEnum("allocation_kind", ["principal", "fee"]);
@@ -76,6 +77,8 @@ export const ledgerTypeEnum = pgEnum("ledger_entry_type", [
   "withdraw",
   "set_aside",
   "put_back",
+  "strand",
+  "unstrand",
 ]);
 export const receiptStatusEnum = pgEnum("receipt_status", ["draft", "published", "unpublished"]);
 export const providerEventStatusEnum = pgEnum("provider_event_status", ["received", "processed", "ignored"]);
@@ -325,6 +328,8 @@ export const saleProceeds = pgTable(
     withdrawnMicro: micro("withdrawn_micro").notNull().default(sql`0`),
     /** Card credit that may have paid for a purchase nobody has priced in USD. */
     setAsideMicro: micro("set_aside_micro").notNull().default(sql`0`),
+    /** Reached the card provider but not the card. Nothing can use it, and no entry type makes it available again. */
+    unresolvedMicro: micro("unresolved_micro").notNull().default(sql`0`),
     createdAt: createdAt(),
   },
   (t) => [
@@ -336,11 +341,11 @@ export const saleProceeds = pgTable(
     index("sale_proceeds_fifo").on(t.walletId, t.soldAt, t.seq),
     check(
       "sale_proceeds_buckets_non_negative",
-      sql`available_micro >= 0 and reserved_micro >= 0 and allocated_micro >= 0 and consumed_micro >= 0 and fees_micro >= 0 and redeployed_micro >= 0 and withdrawn_micro >= 0 and set_aside_micro >= 0`,
+      sql`available_micro >= 0 and reserved_micro >= 0 and allocated_micro >= 0 and consumed_micro >= 0 and fees_micro >= 0 and redeployed_micro >= 0 and withdrawn_micro >= 0 and set_aside_micro >= 0 and unresolved_micro >= 0`,
     ),
     check(
       "sale_proceeds_buckets_balance",
-      sql`net_usdc_micro > 0 and available_micro + reserved_micro + allocated_micro + consumed_micro + fees_micro + redeployed_micro + withdrawn_micro + set_aside_micro = net_usdc_micro`,
+      sql`net_usdc_micro > 0 and available_micro + reserved_micro + allocated_micro + consumed_micro + fees_micro + redeployed_micro + withdrawn_micro + set_aside_micro + unresolved_micro = net_usdc_micro`,
     ),
     evidenceMatches("sale_proceeds"),
   ],
@@ -466,12 +471,16 @@ export const cardFundings = pgTable(
     creditedMicro: micro("credited_micro"),
     actualFeeMicro: micro("actual_fee_micro"),
     returnedMicro: micro("returned_micro").notNull().default(sql`0`),
+    /** What the provider said it received for a load that didn't reach the card. Null when it didn't say. */
+    receivedMicro: micro("received_micro"),
     /** The balance check that decided how much of this could be attributed to sales. */
     balanceCheckId: uuid("balance_check_id"),
     failureReason: text("failure_reason"),
     evidence: evidenceEnum("evidence").notNull().default("pending"),
     initiatedAt: at("initiated_at").notNull(),
     confirmedAt: at("confirmed_at"),
+    /** When it was found that the provider holds the money. Kept if the card is credited after all. */
+    unresolvedAt: at("unresolved_at"),
     createdAt: createdAt(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
@@ -495,6 +504,13 @@ export const cardFundings = pgTable(
       sql`(status = 'confirmed') = (credited_micro is not null and actual_fee_micro is not null and confirmed_at is not null)`,
     ),
     check("card_fundings_returned", sql`returned_micro <= coalesce(credited_micro, 0)`),
+    // Compared as text: a migration can't use enum values it added itself.
+    check(
+      "card_fundings_unresolved",
+      sql`(status::text <> 'unresolved' or unresolved_at is not null)
+        and (unresolved_at is null or status::text in ('unresolved','confirmed'))
+        and (received_micro is null or (received_micro > 0 and unresolved_at is not null))`,
+    ),
     evidenceMatches("card_fundings"),
   ],
 );
@@ -645,6 +661,8 @@ export const allocations = pgTable(
     releasedMicro: micro("released_micro").notNull(),
     /** Held back because a purchase with no USD figure may have used it. */
     setAsideMicro: micro("set_aside_micro").notNull().default(sql`0`),
+    /** Reached the card provider but not the card. */
+    unresolvedMicro: micro("unresolved_micro").notNull().default(sql`0`),
     createdAt: createdAt(),
   },
   (t) => [
@@ -661,8 +679,8 @@ export const allocations = pgTable(
     index("allocations_sale").on(t.saleProceedsId),
     check(
       "allocations_balance",
-      sql`amount_micro > 0 and reserved_micro >= 0 and held_micro >= 0 and consumed_micro >= 0 and released_micro >= 0 and set_aside_micro >= 0
-        and reserved_micro + held_micro + consumed_micro + released_micro + set_aside_micro = amount_micro`,
+      sql`amount_micro > 0 and reserved_micro >= 0 and held_micro >= 0 and consumed_micro >= 0 and released_micro >= 0 and set_aside_micro >= 0 and unresolved_micro >= 0
+        and reserved_micro + held_micro + consumed_micro + released_micro + set_aside_micro + unresolved_micro = amount_micro`,
     ),
   ],
 );
@@ -820,7 +838,7 @@ export const ledgerEntries = pgTable(
     index("ledger_allocation").on(t.allocationId),
     check("ledger_amount", sql`amount_micro > 0`),
     // Compared as text: a migration can't use enum values it added itself.
-    check("ledger_reversal_link", sql`(type::text in ('release','restore','return','put_back')) = (reverses_id is not null)`),
+    check("ledger_reversal_link", sql`(type::text in ('release','restore','return','put_back','unstrand')) = (reverses_id is not null)`),
     check("ledger_withdraw_link", sql`(type::text = 'withdraw') = (balance_check_id is not null)`),
   ],
 );

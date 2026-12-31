@@ -33,6 +33,7 @@ export function overviewFlow(lots: Lot[], trails: Trail[], s: Summary["sales"]) 
     node("reused", "Reused for trades", s.redeployed, "muted", "/trade"),
     node("left-wallet", "Left the wallet", s.withdrawn, "muted", "/trail"),
     node("reserved", "Reserved", s.reserved, "muted"),
+    node("unresolved", "Unresolved", s.unresolved, "muted", "/card"),
     node("unverified", "Not verified", s.unverified, "muted", "/trail"),
     node("unused", "Not used yet", s.unused, "sale", "/card/fund"),
   ]);

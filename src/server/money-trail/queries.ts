@@ -48,6 +48,8 @@ export async function getSummary(scope: Scope) {
         redeployed: total(sql`${saleProceeds.redeployedMicro}`),
         withdrawn: total(sql`${saleProceeds.withdrawnMicro}`),
         setAside: total(sql`${saleProceeds.setAsideMicro}`),
+        /** Reached the card provider but not the card. Not part of any balance the person can use. */
+        unresolved: total(sql`${saleProceeds.unresolvedMicro}`),
       })
       .from(saleProceeds)
       .where(inScope(saleProceeds, scope)),
@@ -72,6 +74,8 @@ export async function getSummary(scope: Scope) {
         heldUnattributed: total(sql`case when ${allocations.kind} = 'principal' and ${allocations.saleProceedsId} is null then ${allocations.heldMicro} end`),
         /** Credit that purchases with no USD figure may already have used. */
         setAside: total(sql`${allocations.setAsideMicro}`),
+        /** Everything the provider holds without having credited the card, fees and USDC with no recorded sale included. */
+        unresolved: total(sql`${allocations.unresolvedMicro}`),
         spentUnattributed: total(sql`case when ${allocations.kind} = 'principal' and ${allocations.saleProceedsId} is null then ${allocations.consumedMicro} end`),
       })
       .from(allocations)

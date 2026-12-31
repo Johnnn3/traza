@@ -24,6 +24,23 @@ type Quote = {
 type Funding = { id: string; status: string; creditedMicro: string | null; actualFeeMicro: string | null; failureReason: string | null; evidence: EvidenceStatus };
 const PRESETS = ["25", "50", "100"];
 
+/** What happened, and what it means for the person's proceeds. */
+function outcome(f: Funding): { title: string; detail: string } {
+  switch (f.status) {
+    case "confirmed":
+      return { title: `${formatUsd(f.creditedMicro ?? "0")} added to your card`, detail: `The confirmed fee was ${formatUsd(f.actualFeeMicro ?? "0")}.` };
+    case "failed":
+    case "cancelled":
+      return { title: "The card wasn't funded", detail: `${f.failureReason} The reserved sale proceeds are available again.` };
+    case "unresolved":
+      return { title: "This didn't reach your card", detail: `${f.failureReason} The card provider has the money. You can't use it until this is resolved, and adding funds again is a separate payment.` };
+    case "unknown":
+      return { title: "We're checking what happened", detail: "The provider hasn't told us whether this went through. Your proceeds stay reserved until we know, so they can't be used twice. Don't send it again." };
+    default:
+      return { title: "Adding funds", detail: "Your sale proceeds are reserved while the provider confirms. You can leave this page." };
+  }
+}
+
 export function FundForm({ walletUsdc, isDemo }: { walletUsdc: string | null; isDemo: boolean }) {
   const router = useRouter();
   const [text, setText] = useState("");
@@ -88,24 +105,15 @@ export function FundForm({ walletUsdc, isDemo }: { walletUsdc: string | null; is
 
   if (funding) {
     const ok = funding.status === "confirmed";
-    const failed = funding.status === "failed" || funding.status === "cancelled";
+    const bad = ["failed", "cancelled", "unresolved"].includes(funding.status);
+    const { title, detail } = outcome(funding);
     return (
       <Panel className="p-6 text-center" aria-live="polite">
-        <span className={`mx-auto grid size-12 place-items-center rounded-full ${ok ? "bg-good-bg text-good" : failed ? "bg-bad-bg text-bad" : "animate-pulse bg-warn-bg text-warn"}`}>
-          {ok ? <Check aria-hidden /> : failed ? <X aria-hidden /> : <CircleHelp aria-hidden />}
+        <span className={`mx-auto grid size-12 place-items-center rounded-full ${ok ? "bg-good-bg text-good" : bad ? "bg-bad-bg text-bad" : "animate-pulse bg-warn-bg text-warn"}`}>
+          {ok ? <Check aria-hidden /> : bad ? <X aria-hidden /> : <CircleHelp aria-hidden />}
         </span>
-        <h2 className="mt-4 text-xl font-bold">
-          {ok ? `${formatUsd(funding.creditedMicro ?? "0")} added to your card` : failed ? "The card wasn't funded" : funding.status === "unknown" ? "We're checking what happened" : "Adding funds"}
-        </h2>
-        <p className="mx-auto mt-1.5 max-w-[44ch] text-sm text-ink-2">
-          {ok
-            ? `The confirmed fee was ${formatUsd(funding.actualFeeMicro ?? "0")}.`
-            : failed
-              ? `${funding.failureReason} The reserved sale proceeds are available again.`
-              : funding.status === "unknown"
-                ? "The provider hasn't told us whether this went through. Your proceeds stay reserved until we know, so they can't be used twice. Don't send it again."
-                : "Your sale proceeds are reserved while the provider confirms. You can leave this page."}
-        </p>
+        <h2 className="mt-4 text-xl font-bold">{title}</h2>
+        <p className="mx-auto mt-1.5 max-w-[44ch] text-sm text-ink-2">{detail}</p>
         <div className="mt-4 flex justify-center gap-2"><StatusBadge status={funding.status} /><EvidenceBadge status={funding.evidence} /></div>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           {ok && <Button asChild><Link href="/card">Go to card</Link></Button>}

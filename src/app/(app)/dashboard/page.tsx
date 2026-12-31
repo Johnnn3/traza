@@ -101,6 +101,7 @@ export default async function DashboardPage() {
                     reservedMicro: s.sales.reserved,
                     allocatedMicro: s.sales.allocated,
                     setAsideMicro: s.sales.setAside,
+                    unresolvedMicro: s.sales.unresolved,
                     consumedMicro: s.sales.consumed,
                     feesMicro: s.sales.fees,
                     redeployedMicro: s.sales.redeployed,
