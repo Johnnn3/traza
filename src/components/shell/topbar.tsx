@@ -132,16 +132,17 @@ export function Notifications({ items, pending }: { items: Notification[]; pendi
 }
 
 /** Finishes operations left in progress by a closed tab, then refreshes the page's data. */
-export function PendingSync({ pending }: { pending: number }) {
+export function PendingSync({ pending, unpaid }: { pending: number; /** How many of them only wait for the person to pay. */ unpaid: number }) {
   const router = useRouter();
+  const every = unpaid === pending ? 15_000 : 2_500;
   useEffect(() => {
     if (!pending) return;
     const timer = setInterval(async () => {
       const result = await api<{ pending: number }>("/api/operations/sync").catch(() => null);
       if (result && result.pending !== pending) router.refresh();
-    }, 2500);
+    }, every);
     return () => clearInterval(timer);
-  }, [pending, router]);
+  }, [pending, every, router]);
   return null;
 }
 

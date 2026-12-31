@@ -2,7 +2,11 @@
 
 How to install, configure, test and explore TRAZA. For what it is and why, see the [project README](../README.md).
 
-Phase 1 runs end to end in a **Demo** environment with sample data, and only Demo is switched on by default. Wallet sign-in is real but belongs to Live, so it appears once you enable Live. Live trading and cards aren't connected: that needs a Vibed account, keys and the work listed in the [mapping](VIBED_INTEGRATION.md).
+TRAZA runs end to end in a **Demo** environment with sample data, and only Demo is switched on by default.
+
+**Sandbox** uses Vibed's test system for cards. It is built, but it needs a test key and hasn't been tried against Vibed yet: see [Cards API sandbox](CARDS_SANDBOX_PLAN.md). **Live** trading and cards aren't connected. That needs the work listed in the [mapping](VIBED_INTEGRATION.md).
+
+Wallet sign-in is real. It appears once Live is on, or Sandbox with its key.
 
 | Document | Covers |
 | --- | --- |
@@ -10,7 +14,7 @@ Phase 1 runs end to end in a **Demo** environment with sample data, and only Dem
 | [MONEY_TRAIL.md](MONEY_TRAIL.md) | Accounting rules and assumptions |
 | [INTEGRATION_READINESS.md](INTEGRATION_READINESS.md) | What is ready for an integration, and what remains |
 | [VIBED_INTEGRATION.md](VIBED_INTEGRATION.md) | How Vibed's documented APIs fit, and open questions |
-| [CARDS_SANDBOX_PLAN.md](CARDS_SANDBOX_PLAN.md) | What the Cards sandbox integration needs. Not built |
+| [CARDS_SANDBOX_PLAN.md](CARDS_SANDBOX_PLAN.md) | The Cards sandbox: first test, settings, webhooks, what is unknown |
 | [0X_VERIFICATION_PROPOSAL.md](0X_VERIFICATION_PROPOSAL.md) | Proposal for verifying 0x sales. Not built |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Hosting, Solana RPC, the worker and monitoring |
 | [WALLET_TESTING.md](WALLET_TESTING.md) | Results with real wallets, and what is untested |
@@ -42,6 +46,8 @@ If `npm install` skips install scripts, run `npm approve-scripts esbuild @embedd
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `APP_URL` | In production | Public origin. Must be `https` unless it's localhost. Sign-in messages are bound to it |
 | `ENABLED_ENVIRONMENTS` | No | Comma-separated: `demo`, `sandbox`, `live`. Defaults to `demo`. Nothing else is ever enabled automatically |
+| `VIBED_SANDBOX_API_KEY` | For Sandbox | A Vibed test key, which starts with `vbd_test_`. Any other key stops the server |
+| `VIBED_SANDBOX_WEBHOOK_SECRET` | No | Turns on `/api/webhooks/vibed`. Without it, TRAZA only asks Vibed for news |
 | `SOLANA_RPC_URL` | For Live | Server-side mainnet RPC. Verifies sales and reads live wallets' USDC. Without it, nothing live is verified or attributed |
 | `JOB_SECRET` | No | At least 32 characters. Turns on `/api/jobs/reconcile` for a scheduler |
 | `ALERT_WEBHOOK_URL` | No | Also sends operator alerts here as JSON. They always go to the error log |
@@ -56,7 +62,7 @@ Trades, card fundings and wallet balances are reconciled in the background, so n
 - `npm run worker -- --once` does one round, for cron or Task Scheduler.
 - `POST /api/jobs/reconcile` with `Authorization: Bearer <JOB_SECRET>` does one round, for a hosted scheduler. `GET` on the same address answers 200 when the checks are healthy and 503 when they aren't.
 
-After 12 attempts an operation stops being retried and raises an alert. Once the cause is fixed, `npm run worker -- --requeue <id>` (or `all`) puts it back.
+After 12 attempts an operation stops being retried and raises an alert. A payment that nobody has made yet is looked at until an hour after it expires. Once the cause is fixed, `npm run worker -- --requeue <id>` (or `all`) puts it back.
 
 Without any of these, unfinished operations move on only while someone has the app open.
 
@@ -65,6 +71,8 @@ Without any of these, unfinished operations move on only while someone has the a
 - `npm run db:migrate` applies the migrations in `drizzle/`, in order. A complete database has 30 tables. In production, run it with a separate role: see [Database roles](SECURITY.md#database-roles).
 - `npm run db:generate` creates a migration after you change `src/server/db/schema.ts`.
 - `npm run db:seed` writes to the Demo environment only. Demo visitors get their own workspace, so the app works without it.
+
+If you ran an earlier version, stop the app, run `npm run db:migrate`, and start it again. See [Upgrading the database](DEPLOYMENT.md#upgrading-the-database).
 
 ## Tests
 

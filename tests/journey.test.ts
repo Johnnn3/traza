@@ -271,7 +271,7 @@ describe("payment events", () => {
       eventId: randomUUID(),
       provider: card.provider,
       environment: "demo",
-      cardRef: card.providerRef,
+      cardRef: card.providerRef!,
       occurredAt: new Date().toISOString(),
       type: "purchase.completed",
       purchase: { ref: randomUUID(), merchant: "Event shop", amountMinor: "500", currency: "USD", usdMicro: "5000000", ...over },

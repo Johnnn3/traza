@@ -2,7 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { syncFunding } from "./cards/service";
 import { db, schema } from "./db";
 import type { Scope } from "./money-trail/ledger";
-import { FUNDING_IN_FLIGHT } from "./money-trail/settle";
+import { FUNDING_OPEN } from "./money-trail/settle";
 import { TRADE_IN_FLIGHT } from "./trading/provider";
 import { syncTrade } from "./trading/service";
 
@@ -21,11 +21,11 @@ export async function pendingOperations(scope: Scope) {
       .from(trades)
       .where(and(eq(trades.walletId, scope.walletId), eq(trades.environment, scope.environment), inArray(trades.status, [...TRADE_IN_FLIGHT]))),
     db()
-      .select({ id: cardFundings.id })
+      .select({ id: cardFundings.id, status: cardFundings.status })
       .from(cardFundings)
-      .where(and(eq(cardFundings.walletId, scope.walletId), eq(cardFundings.environment, scope.environment), inArray(cardFundings.status, [...FUNDING_IN_FLIGHT]))),
+      .where(and(eq(cardFundings.walletId, scope.walletId), eq(cardFundings.environment, scope.environment), inArray(cardFundings.status, [...FUNDING_OPEN]))),
   ]);
-  return { trades: t.map((r) => r.id), fundings: f.map((r) => r.id), count: t.length + f.length };
+  return { trades: t.map((r) => r.id), fundings: f.map((r) => r.id), count: t.length + f.length, unpaid: f.filter((r) => r.status === "awaiting_payment").length };
 }
 
 /**

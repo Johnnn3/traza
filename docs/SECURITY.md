@@ -19,6 +19,11 @@
 | SOL bought and sold in one transaction, passed off as a sale | The wallet's SOL, wrapped or not, must fall by at least the amount sold |
 | Signing something other than the order | TRAZA checks a provider's transaction before the wallet sees it, and refuses it if the check can't be completed. See [below](#transactions-a-wallet-signs) |
 | A transaction changed after TRAZA checked it | Only the wallet's valid signature over the exact prepared message is accepted |
+| Forged webhooks | HMAC-SHA256 over the exact bytes received, compared in constant time before anything is parsed |
+| Repeated or replayed webhooks | Each event is acted on once, and old ones are refused. A webhook only makes TRAZA ask Vibed: what it says is never recorded |
+| Real USDC sent to a sandbox payment | Its address, QR code and checkout link are dropped as soon as they arrive |
+| Sandbox results passed off as live | Vibed's answers must say `"livemode": false`. There is no setting for a live Vibed key |
+| A leaked Vibed key | It is sent only to Vibed's fixed address and never follows a redirect. Errors and logs don't contain it |
 | Calls to the jobs endpoint | A 32-character secret, compared in constant time. Without one, the endpoint answers 404 |
 | Double spending proceeds | Wallet row lock, idempotency keys, bucket constraints |
 | Tampering with history | Append-only triggers on ledger, audit log, refunds, reversals and reconciliation evidence |
@@ -55,7 +60,7 @@ Public links hold 128 random bits. Taking a receipt down applies to the next req
 
 ## Never stored
 
-Private keys, recovery phrases, full card numbers, CVVs and one-time codes. The schema has no field for them. Payment events with unexpected fields or a merchant name resembling a card number are rejected, as are receipt notes that look like they contain one.
+Private keys, recovery phrases, full card numbers, CVVs and one-time codes. The schema has no field for them. Neither has it one for the mobile number that a standard card needs: TRAZA passes it to Vibed, and doesn't log it. Payment events with unexpected fields or a merchant name resembling a card number are rejected, as are receipt notes that look like they contain one.
 
 ## Before going live
 

@@ -21,7 +21,7 @@ The simplest arrangement is a host that keeps two processes running from the sam
 1. Create the database and its two roles, as described in [Database roles](SECURITY.md#database-roles).
 2. Give the app and the worker the [settings](#settings) below.
 3. Run `npm ci`, then `npm run build`. The build needs the development packages. Afterwards they can be removed: the app, the worker and the migration all run without them.
-4. Run `npm run db:migrate` with the migration role, before the new version starts.
+4. Run `npm run db:migrate` with the migration role, before the new version starts. For an existing database, see [Upgrading the database](#upgrading-the-database).
 5. Start the app and the worker, both set to restart if they stop.
 6. Go through [Check it works](#check-it-works).
 
@@ -34,6 +34,8 @@ The simplest arrangement is a host that keeps two processes running from the sam
 | `DATABASE_URL` | ✓ | ✓ | **Secret.** Use the application role, and end it with `?sslmode=verify-full` |
 | `APP_URL` | ✓ | ✓ | Your public address, such as `https://traza.example`. Sign-in messages and cookies are tied to it |
 | `ENABLED_ENVIRONMENTS` | ✓ | ✓ | `demo,live` or `live`. The worker skips any environment missing from its own list |
+| `VIBED_SANDBOX_API_KEY` | ✓ | ✓ | **Secret.** Only for the [Cards sandbox](CARDS_SANDBOX_PLAN.md). Leave it empty otherwise |
+| `VIBED_SANDBOX_WEBHOOK_SECRET` | ✓ | | **Secret.** Only for the sandbox's webhooks |
 | `SOLANA_RPC_URL` | ✓ | ✓ | **Secret.** Most providers put your API key in this address |
 | `ALERT_WEBHOOK_URL` | ✓ | ✓ | **Secret.** Both processes raise alerts |
 | `JOB_SECRET` | ✓ | | **Secret.** For the scheduler and the health check. Create one with `openssl rand -hex 32` |
@@ -41,9 +43,26 @@ The simplest arrangement is a host that keeps two processes running from the sam
 
 TRAZA uses the last address in `x-forwarded-for`. If you put a CDN in front of your host's own proxy, that is the CDN's address, and visitors share one allowance.
 
-The app reads its settings when the first request arrives. A bad value therefore shows up as an error on every page, not as a failed start. The log names the variable and never its value.
+The app checks its settings when it starts, and stops if one is missing or wrong. The log names the variable and never its value.
 
 Each process opens up to 10 database connections. On a serverless host, where many copies of the app run at once, use your database provider's connection pooler.
+
+## Upgrading the database
+
+Three migrations came after Phase 1's four. They have only been run on test databases and on a copy of a local one, where every existing row stayed as it was.
+
+| Migration | Adds | Rows that already exist |
+| --- | --- | --- |
+| `0004_trade_preparations` | A table of the transactions offered to a wallet for signing. Its rows can't be changed or deleted | Unchanged. The new table starts empty |
+| `0005_unresolved_money` | A status, two ledger entries and a bucket for money that the card provider holds. The check on reversals covers them | Unchanged. The new bucket starts at zero |
+| `0006_cards_sandbox` | States for cards and payments that aren't finished, and four columns. A card may lack its reference, last 4 digits and balance until it can be used | Unchanged. The new columns start empty |
+
+1. Back up the database.
+2. Stop the app and the worker. The previous version doesn't know the new states.
+3. Run `npm run db:migrate` with the migration role. The migrations are applied together or not at all. While PostgreSQL checks the existing rows, it locks the tables for sale proceeds, allocations, ledger entries, cards and card fundings.
+4. Start the new version.
+
+**There is no way back except the backup**, because PostgreSQL can't remove a state once it has been added.
 
 ## Solana RPC
 
@@ -130,7 +149,7 @@ It finishes trades and card fundings, and keeps wallet balances checked, when no
 
 Running several at once is safe. Each claims its work in the database for 3 minutes, so if one crashes another takes over.
 
-A round handles up to 50 operations and 20 wallets. With a slow RPC, one wallet can take 20 seconds, and the endpoint asks its host for 60 seconds in total. With many wallets, use the process.
+A round handles up to 50 operations, 20 wallets and 20 cards. With a slow RPC, one wallet can take 20 seconds, and the endpoint asks its host for 60 seconds in total. With many wallets, use the process.
 
 **On Vercel**, [Schedules](https://vercel.com/docs/schedules/handle-runs) fit this endpoint. They send a `POST` with `Authorization: Bearer <CRON_SECRET>`, so give `CRON_SECRET` and `JOB_SECRET` the same value. We haven't tried it. The free plan runs them at most every 15 minutes, which is too rarely. The older Cron Jobs send a `GET`, which only reads the health report.
 
@@ -160,6 +179,7 @@ It answers 200 when background checks are healthy. It answers 503 when none has 
 | `wallet_not_reconciled` | Six balance checks in a row couldn't be finished | Check the RPC. The alert gives the reason |
 | `job_failing` | Three rounds in a row failed | Check the database |
 | `event_ignored` | A provider event contradicts a settled record | Compare the record with the provider's |
+| `unexpected_live_event` | A webhook that isn't marked as a test reached the sandbox | Nothing was done with it. Check why this Vibed account has live activity |
 | `transaction_mismatch` | A provider's transaction didn't match the user's order, or the provider named a transaction other than the signed one | Turn trading off and ask the provider why |
 
 Each alert is one line of JSON in the error log. With `ALERT_WEBHOOK_URL` set, the same JSON is posted there. Its `text` field is the one Slack displays. For Discord, add `/slack` to the end of the webhook address. Delivery is tried once, so treat the log as the full record, and send yourself a test first:

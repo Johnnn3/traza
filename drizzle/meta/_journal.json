@@ -43,6 +43,13 @@
       "when": 1798724959276,
       "tag": "0005_unresolved_money",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798727556899,
+      "tag": "0006_cards_sandbox",
+      "breakpoints": true
     }
   ]
 }

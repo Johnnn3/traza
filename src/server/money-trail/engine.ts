@@ -5,7 +5,7 @@ import { minBig, sumBig } from "@/lib/money";
 import { AppError, notFound } from "../errors";
 import { schema, type Tx } from "../db";
 import { post, withWalletLock, type Scope } from "./ledger";
-import { applyRestore, FUNDING_IN_FLIGHT, planRestore, purchaseById, putBack, settleCard } from "./settle";
+import { applyRestore, FUNDING_OPEN, planRestore, purchaseById, putBack, settleCard } from "./settle";
 
 const { allocations, cardFundings, cardPurchases, ledgerEntries, moneyTrails, purchaseConversions, refunds, reversals, saleProceeds, tokens, trades } = schema;
 
@@ -163,6 +163,10 @@ export type BeginFunding = {
   idempotencyKey: string;
   requestedMicro: bigint;
   estimatedFeeMicro: bigint;
+  /** The part of the fee that is the price of a new card. */
+  issueFeeMicro?: bigint | null;
+  /** Set when the person still has to pay the provider themselves. */
+  payment?: { ref: string; expiresAt: Date };
   provider: string;
   initiatedAt: Date;
   /**
@@ -174,10 +178,10 @@ export type BeginFunding = {
   balanceCheckId: string | null;
 };
 
-/** Creates the funding and reserves proceeds for it, before the provider is contacted. */
+/** Creates the funding and reserves proceeds for it, before any money moves. */
 export async function beginFunding(
   scope: Scope,
-  { attributableMicro, ...input }: BeginFunding,
+  { attributableMicro, payment, ...input }: BeginFunding,
   outer?: Tx,
 ): Promise<{ funding: Funding; created: boolean; attributedMicro: bigint }> {
   if (input.requestedMicro <= 0n || input.estimatedFeeMicro < 0n) throw new AppError("validation", "Enter an amount greater than zero.");
@@ -195,7 +199,8 @@ export async function beginFunding(
         return { funding: existing, created: false, attributedMicro: 0n };
       }
 
-      const [funding] = await tx.insert(cardFundings).values({ ...scope, ...input, status: "reserved" }).returning();
+      const state = payment ? { status: "awaiting_payment" as const, providerRef: payment.ref, paymentExpiresAt: payment.expiresAt } : { status: "reserved" as const };
+      const [funding] = await tx.insert(cardFundings).values({ ...scope, ...input, ...state }).returning();
       let allowed = attributableMicro;
       const pool = (await eligibleSales(tx, scope, lt(saleProceeds.soldAt, input.initiatedAt))).map((s) => {
         const left = minBig(s.availableMicro, allowed);
@@ -259,8 +264,8 @@ async function reserveSlice(
   return slice!;
 }
 
-/** The provider hasn't given a final answer, so the card may or may not have been credited. */
-export const isInFlight = (f: Pick<Funding, "status">) => (FUNDING_IN_FLIGHT as readonly string[]).includes(f.status);
+/** The provider hasn't given a final answer, so the reservation stays. */
+export const isOpen = (f: Pick<Funding, "status">) => (FUNDING_OPEN as readonly string[]).includes(f.status);
 
 async function lockedFunding(tx: Tx, scope: Scope, fundingId: string) {
   const [funding] = await tx.select().from(cardFundings).where(and(eq(cardFundings.id, fundingId), inScope(cardFundings, scope)));
@@ -281,13 +286,13 @@ const slicesOf = (tx: Tx, scope: Scope, fundingId: string) => {
 };
 
 /**
- * The provider accepted the request, or we can't tell whether it did.
- * Reservations stay in place either way.
+ * The provider accepted the request or the payment, or we can't tell whether
+ * it did. Reservations stay in place either way.
  */
 export async function markFundingInFlight(scope: Scope, fundingId: string, input: { status: "processing" | "unknown"; providerRef?: string }, outer?: Tx) {
   return withWalletLock(scope, async (tx) => {
     const funding = await lockedFunding(tx, scope, fundingId);
-    if (!isInFlight(funding)) return funding;
+    if (!isOpen(funding)) return funding;
     // Several checks can report "unknown". Only a known reference ever replaces a missing one.
     if (input.providerRef && funding.providerRef && input.providerRef !== funding.providerRef) {
       throw new AppError("conflict", "The provider gave a second reference for the same funding.");
@@ -385,7 +390,7 @@ export async function strandFunding(
       if (funding.receivedMicro === input.receivedMicro) return funding;
       throw new AppError("conflict", "The provider now reports a different amount for money it already holds.");
     }
-    if (!isInFlight(funding)) throw new AppError("conflict", `This funding was already ${funding.status}, so its money can't be recorded as held by the provider.`);
+    if (!isOpen(funding)) throw new AppError("conflict", `This funding was already ${funding.status}, so its money can't be recorded as held by the provider.`);
     const slices = await slicesOf(tx, scope, fundingId);
     let left = input.receivedMicro ?? sumBig(slices.map((s) => s.slice.reservedMicro));
     // By position, which puts the card credit before the fee and the earliest sale first.

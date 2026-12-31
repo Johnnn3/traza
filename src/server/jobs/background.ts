@@ -2,18 +2,19 @@ import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, ne, notI
 import type { BalanceReason } from "@/lib/labels";
 import { raiseAlert } from "../alerts";
 import { audit } from "../audit";
-import { syncFunding } from "../cards/service";
+import { syncCard, syncFunding } from "../cards/service";
 import { config } from "../config";
 import { db, schema } from "../db";
 import { AppError } from "../errors";
-import { ELIGIBLE_SALE_EVIDENCE, isInFlight } from "../money-trail/engine";
-import { FUNDING_IN_FLIGHT } from "../money-trail/settle";
+import { ELIGIBLE_SALE_EVIDENCE, isOpen, type Funding } from "../money-trail/engine";
+import { FUNDING_OPEN } from "../money-trail/settle";
 import { errorCode } from "../operations";
+import { cardsProvider, isConnected } from "../providers";
 import { TRADE_IN_FLIGHT } from "../trading/provider";
 import { isTradePending, syncTrade } from "../trading/service";
 import { reconcileWallet } from "../wallet/reconcile";
 
-const { cardFundings, jobHeartbeats, operationChecks, saleProceeds, sessions, trades, walletMonitors, wallets } = schema;
+const { cardFundings, cards, jobHeartbeats, operationChecks, saleProceeds, sessions, trades, walletMonitors, wallets } = schema;
 
 const JOB = "background-checks";
 /** An unfinished operation is checked this many times, over about an hour, before a person has to look at it. */
@@ -26,16 +27,28 @@ const BATCH = 50;
 const PARALLEL = 5;
 const WALLET_EVERY_MS = 5 * 60_000;
 const WALLET_BATCH = 20;
+const CARD_EVERY_MS = 10 * 60_000;
+const CARD_BATCH = 20;
 const ALERT_AFTER_FAILURES = 3;
 /** Monitoring reports the job as unhealthy when it hasn't succeeded for this long. */
 const STALE_AFTER_MS = 15 * 60_000;
 
 export const retryDelay = (attempts: number) => Math.min(FIRST_RETRY_MS * 2 ** (attempts - 1), MAX_RETRY_MS);
 
+/**
+ * The time until the next look at a payment that nobody has made yet. People
+ * may take hours over it, so these looks don't count as attempts. Null once the
+ * payment should have expired, and for every other funding.
+ */
+export function paymentPace(f: Pick<Funding, "status" | "initiatedAt" | "paymentExpiresAt">, now = Date.now()): number | null {
+  if (f.status !== "awaiting_payment" || now > f.paymentExpiresAt!.getTime() + 60 * 60_000) return null;
+  return now - f.initiatedAt.getTime() < 30 * 60_000 ? 60_000 : 10 * 60_000;
+}
+
 type Check = typeof operationChecks.$inferSelect;
 const KINDS = [
   { kind: "trade", table: trades, pending: [...TRADE_IN_FLIGHT] },
-  { kind: "card_funding", table: cardFundings, pending: [...FUNDING_IN_FLIGHT] },
+  { kind: "card_funding", table: cardFundings, pending: [...FUNDING_OPEN] },
 ] as const;
 
 /* ---------- unfinished trades and card fundings ---------- */
@@ -100,19 +113,20 @@ async function checkOperation(check: Check): Promise<Outcome> {
   const scope = { walletId: check.walletId, environment: check.environment };
   let lastResult: string;
   let pending = true;
+  let pace: number | null = null;
   try {
     if (check.kind === "trade") {
       const trade = await syncTrade(scope, check.entityId);
       [lastResult, pending] = [trade.status, isTradePending(trade)];
     } else {
       const funding = await syncFunding(scope, check.entityId);
-      [lastResult, pending] = [funding.status, isInFlight(funding)];
+      [lastResult, pending, pace] = [funding.status, isOpen(funding), paymentPace(funding)];
     }
   } catch (error) {
     lastResult = `error: ${errorCode(error)}`;
   }
 
-  const outcome: Outcome = !pending ? "settled" : check.attempts >= MAX_ATTEMPTS ? "needs_review" : "retry";
+  const outcome: Outcome = !pending ? "settled" : pace === null && check.attempts >= MAX_ATTEMPTS ? "needs_review" : "retry";
   const now = new Date();
   const entity = { entityType: check.kind, entityId: check.entityId };
   await db().transaction(async (tx) => {
@@ -120,13 +134,14 @@ async function checkOperation(check: Check): Promise<Outcome> {
       .update(operationChecks)
       .set({
         status: outcome === "retry" ? "scheduled" : outcome,
-        nextAttemptAt: new Date(now.getTime() + retryDelay(check.attempts)),
+        ...(pace === null ? {} : { attempts: 0 }),
+        nextAttemptAt: new Date(now.getTime() + (pace ?? retryDelay(check.attempts))),
         leasedUntil: null,
         lastResult,
         updatedAt: now,
       })
       // If the lease ran out and someone else took over, their result counts.
-      .where(and(eq(operationChecks.id, check.id), eq(operationChecks.attempts, check.attempts)));
+      .where(and(eq(operationChecks.id, check.id), eq(operationChecks.lastAttemptAt, check.lastAttemptAt!)));
     if (outcome === "needs_review") await audit(tx, { action: "operation.needs_review", ...scope, ...entity, detail: { attempts: check.attempts, lastResult } });
   });
   if (outcome === "needs_review") {
@@ -152,6 +167,10 @@ export async function requeueOperations(entityId?: string): Promise<number> {
   return rows.length;
 }
 
+/** Someone is still signed in to this wallet. */
+const inUse = (walletId: typeof wallets.id | typeof cards.walletId) =>
+  exists(db().select({ id: sessions.id }).from(sessions).where(and(eq(sessions.walletId, walletId), isNull(sessions.revokedAt), gt(sessions.expiresAt, new Date()))));
+
 /* ---------- wallet balances ---------- */
 
 /** Failures of the connection itself. Every other wallet would run into the same one. */
@@ -176,10 +195,7 @@ async function checkWallets() {
             .where(and(eq(saleProceeds.walletId, wallets.id), gt(saleProceeds.availableMicro, 0n), inArray(saleProceeds.evidence, Object.values(ELIGIBLE_SALE_EVIDENCE)))),
         ),
         // Abandoned demo workspaces would otherwise be checked for ever.
-        or(
-          ne(wallets.environment, "demo"),
-          exists(db().select({ id: sessions.id }).from(sessions).where(and(eq(sessions.walletId, wallets.id), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)))),
-        ),
+        or(ne(wallets.environment, "demo"), inUse(wallets.id)),
       ),
     )
     .orderBy(sql`${walletMonitors.checkedAt} asc nulls first`)
@@ -202,9 +218,51 @@ async function checkWallets() {
   return { checked, notReconciled };
 }
 
+/* ---------- cards ---------- */
+
+/**
+ * Looks at the cards of people who are signed in, where the provider has to be
+ * asked, so their purchases turn up even if it never announces them.
+ */
+async function checkCards() {
+  const environments = config().environments.filter((e) => isConnected(e).cards && cardsProvider(e).listTransactions);
+  let checked = 0;
+  let failed = 0;
+  while (environments.length && checked + failed < CARD_BATCH) {
+    const now = new Date();
+    const due = db()
+      .select({ id: cards.id })
+      .from(cards)
+      .where(
+        and(
+          inArray(cards.environment, environments),
+          inArray(cards.status, ["activating", "active", "frozen"]),
+          or(isNull(cards.checkedAt), lt(cards.checkedAt, new Date(now.getTime() - CARD_EVERY_MS))),
+          inUse(cards.walletId),
+        ),
+      )
+      .orderBy(sql`${cards.checkedAt} asc nulls first`)
+      .limit(1)
+      .for("update", { skipLocked: true });
+    // Marked before asking, so another worker leaves it alone and one bad card can't hold up the others.
+    const [card] = await db().update(cards).set({ checkedAt: now }).where(inArray(cards.id, due)).returning({ walletId: cards.walletId, environment: cards.environment });
+    if (!card) break;
+    try {
+      await syncCard(card);
+      checked += 1;
+    } catch (error) {
+      failed += 1;
+      console.error(`Background card check failed: ${errorCode(error)}`);
+      // The provider itself is the problem, so the next card would run into it too.
+      if (error instanceof AppError && error.code === "provider_unavailable") break;
+    }
+  }
+  return { checked, failed };
+}
+
 /* ---------- one run ---------- */
 
-export type JobReport = { operations: Record<Outcome, number>; wallets: { checked: number; notReconciled: number } };
+export type JobReport = { operations: Record<Outcome, number>; wallets: { checked: number; notReconciled: number }; cards: { checked: number; failed: number } };
 
 const beat = (values: Partial<typeof jobHeartbeats.$inferInsert> & { startedAt: Date }, onRepeat: object = values) =>
   db().insert(jobHeartbeats).values({ job: JOB, ...values }).onConflictDoUpdate({ target: jobHeartbeats.job, set: onRepeat });
@@ -226,7 +284,7 @@ export async function runBackgroundChecks(): Promise<JobReport> {
     for (let i = 0; i < due.length; i += PARALLEL) {
       for (const outcome of await Promise.all(due.slice(i, i + PARALLEL).map(checkOperation))) operations[outcome] += 1;
     }
-    const report = { operations, wallets: await checkWallets() };
+    const report: JobReport = { operations, wallets: await checkWallets(), cards: await checkCards() };
     const finishedAt = new Date();
     await beat({ startedAt, finishedAt, lastSuccessAt: finishedAt, failures: 0, lastError: null, result: report });
     failuresInARow = 0;

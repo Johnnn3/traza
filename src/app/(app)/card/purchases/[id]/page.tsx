@@ -37,7 +37,7 @@ export default async function PurchasePage({ params }: PageProps<"/card/purchase
             {trail?.pricedLater && <Row label="USD figure received"><Time at={trail.pricedLater.occurredAt} /></Row>}
             {p.exchangeRate && <Row label="Exchange rate">1 {p.currency} = {p.exchangeRate} USD</Row>}
             {p.conversionFeeMicro !== null && <Row label="Conversion fee">{formatUsd(p.conversionFeeMicro)}</Row>}
-            {p.conversionSource && <Row label="Rate source">{p.conversionSource}</Row>}
+            {p.conversionSource && <Row label={p.exchangeRate ? "Rate source" : "About this amount"}>{p.conversionSource}</Row>}
             <Row label="Date"><Time at={p.occurredAt} /></Row>
             <Row label={p.environment === "demo" ? "Sample reference" : "Provider reference"}><Reference value={p.providerRef} label="purchase reference" /></Row>
           </Rows>

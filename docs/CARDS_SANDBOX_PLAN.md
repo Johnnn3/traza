@@ -1,172 +1,124 @@
-# Cards API sandbox: pre-integration review
+# Cards API sandbox
 
-What has to change before TRAZA can use Vibed's Cards API sandbox, what it would do to the accounting, and what is still unknown. Reviewed on 31 December 2026 at commit `5c84f7c`.
+How TRAZA uses Vibed's Cards API sandbox, how to connect it, and what only a real test can settle.
 
-**Nothing on this page is built.** It waits for sandbox credentials. Facts about Vibed come from its public documentation, which hadn't changed since the [mapping](VIBED_INTEGRATION.md) was written.
+**It is built, but it has never talked to Vibed.** No key is set, so no request has been sent. The automated tests use a stand-in written from Vibed's [public documentation](VIBED_INTEGRATION.md). They show that TRAZA does the right thing if that documentation is right. They don't show that it works with the real sandbox.
 
-## Starting point
+## The first real test
 
-| Check | Result |
-| --- | --- |
-| Branch and commit | `phase-2/readiness` at `5c84f7c`, clean, identical to GitHub |
-| Migrations | Five, `0000` to `0004`. Drizzle finds no difference between them and the schema |
-| Database | 30 tables |
-| Vibed credentials | **None set** |
+Only a key is needed. Webhooks, and the public address they require, can wait.
 
-## What the sandbox can and can't show
+1. Create a **test** key at [vibed.cards/developers](https://vibed.cards/developers). It is free and starts with `vbd_test_`.
+2. Put it in `.env` as `VIBED_SANDBOX_API_KEY`. Git ignores that file. Never put the key in a chat, an issue or the code.
+3. Run `npm run vibed:check`. It only reads. It shows what Vibed charges at the moment, and whether TRAZA understands the answers.
+4. Run `npm run vibed:check -- --card online`. It makes, loads, uses and freezes one made-up card in Vibed's sandbox. TRAZA's own database isn't touched.
+5. Set `ENABLED_ENVIRONMENTS=demo,sandbox`. Start the database, run `npm run db:migrate`, then start the app, as in [Run it locally](README.md#run-it-locally). Sign in with a wallet and choose **Get a test card**.
+
+A line marked `WRONG` says what Vibed did differently. The output leaves out ids, addresses, links and card details, so it can be shared to find the cause.
+
+## Settings
+
+| Variable | Needed for | Rule |
+| --- | --- | --- |
+| `VIBED_SANDBOX_API_KEY` | Everything here | Must start with `vbd_test_`. With any other value the server doesn't start |
+| `VIBED_SANDBOX_WEBHOOK_SECRET` | Webhooks only | Vibed shows it once, when a webhook address is first saved. Needs the key as well |
+| `ENABLED_ENVIRONMENTS` | The app | Must list `sandbox` |
+
+**There is no setting for a live Vibed key**, and Vibed's address is fixed in the code. No setting can make this integration move real money.
+
+## What the sandbox can show
 
 | Step | Vibed's sandbox |
 | --- | --- |
-| Issue a card, switch it on | Yes. It switches on about 30 seconds after the first top-up, or on request |
-| Create a payment and mark it paid | Yes, by a sandbox call. **No USDC moves and nothing appears on Solana** |
-| An approved or a declined purchase | Yes, with a webhook |
+| Get a card, load it, switch it on | Yes. **No USDC moves and nothing appears on Solana** |
+| An approved or a declined purchase | Yes |
 | A refund, a reversal, a failed or an underpaid payment, a cancelled card | **No documented way to produce one** |
 | A token sale | No. The Terminal has no documented test mode |
 
-So **a sandbox purchase can be matched to a card load, but not to a token sale**. TRAZA will show it as unattributed, which is correct. Joining the two would need an invented sale. We recommend covering the join in automated tests only.
+So a sandbox purchase is always shown as unattributed, which is correct: no sale stands behind it. The full journey from sale to purchase can be seen in the demo and in the automated tests.
 
-## Decisions needed
+## How it works
 
-1. **How money that is stuck at Vibed is recorded.** See [Accounting proposal](#accounting-proposal).
-2. **Who pays the $20.10 card price.** If the customer does, we suggest recording it as part of the fee on the first load. Sale proceeds would then be shown as spent on it.
-3. **How sandbox webhooks reach TRAZA.** Vibed needs a public address and nothing may be deployed yet. A temporary tunnel to a development computer would do. Vibed keeps one webhook address per account, so test and live events arrive together.
+1. **Review.** The person chooses an online or a standard card, and an amount. TRAZA reads Vibed's price list at that moment and shows the price of the card and the fee for the load separately. No price is written in the code.
+2. **Open a payment.** Vibed answers with the exact price, which can include a fee set in the Vibed account. If it differs from what was reviewed, the person has to confirm again.
+3. **Pay.** **Simulate payment** asks Vibed to pretend that the USDC arrived. The payment's address, QR code and checkout link are dropped on arrival, so nobody can send real USDC to a test.
+4. **Switch on.** The load counts once the payment is completed and a new card is switched on. Before that, Vibed can still cancel the card and keep the money.
+5. **Use.** **Simulate a purchase** asks Vibed for an approved or a declined one. TRAZA then reads the card's transactions.
 
-## Accounting proposal
+A purchase is recorded only if Vibed's list gives an id, a description, a date with its time zone, an amount in whole cents and a final outcome. Everything else is noted in `provider_events` and changes nothing. That includes refunds and top-ups: Vibed doesn't document how to tell them apart, or which purchase a refund belongs to.
 
-Not built. It adds to the ledger and changes no existing entry.
+A standard card needs a mobile number. TRAZA passes it to Vibed and doesn't store or log it. In the sandbox, the form suggests the example number from Vibed's documentation.
 
-### The problem
+## Webhooks
 
-When a payment fails or arrives short, Vibed keeps the money in TRAZA's API balance. Today's only outcomes for a card load are:
+`POST /api/webhooks/vibed` answers 404 until the sandbox is on and its secret is set.
 
-| Outcome | What it would say |
-| --- | --- |
-| `failed` | The proceeds are available again. **Untrue: the USDC has left the wallet** |
-| `confirmed` | The card was credited. **Untrue** |
-| `unknown` | Still being worked out. True at first, but it never ends, and it holds back the matching of every later purchase on that card |
+**Is it from Vibed?**
 
-### The proposal
+1. At most 64 KB is read, as raw bytes.
+2. The HMAC-SHA256 of exactly those bytes must equal `X-Vibed-Signature`, compared in constant time. If not, the answer is 401, and nothing is parsed, stored or logged.
+3. `livemode` must be `false`. Vibed has one webhook address per account, so live events could arrive here too. They are acknowledged, nothing is done with them, and an operator is alerted.
+4. An event dated more than 3 days ago is refused. Vibed's own repeats end within a day.
 
-A new status, `unresolved`, and a new ledger entry, `strand`. It moves the money from "reserved" to a bucket of its own.
+**What does it do?**
 
-| Affected | Change |
-| --- | --- |
-| `funding_status` | Add `awaiting_payment` and `unresolved` |
-| `ledger_entry_type` | Add `strand`: reserved → unresolved |
-| `sale_proceeds`, `allocations` | Add `unresolved_micro`, default 0. Both "buckets must add up" checks include it |
-| Ledger replay and money summary | Include the new bucket and show it as "Held by Vibed, unresolved" |
-| Wallet balance check | Treat an unresolved load as money that left the wallet, using the amount Vibed received |
+5. **A webhook only says where to look.** TRAZA asks Vibed's API about that payment or card and records that answer. Amounts and states in the webhook are never used.
+6. Nine kinds of event are acted on: four about payments, two about top-ups, and `card.issued`, `card.failed` and `card.transaction`. Any other is acknowledged and nothing of it is kept, above all `card.otp`, which holds a one-time code.
+7. Only the ids of the event and of its payment or card are stored.
 
-### Rules
+**What if it arrives twice, or never?**
 
-- **Failed after full payment.** The whole reserved amount is stranded.
-- **Underpaid.** Only what Vibed received is stranded, card credit first and then the fee. The rest never left the wallet, so it is released as usual.
-- **There is no way out of the bucket** until a refund policy is confirmed. Nothing returns to "available" on an assumption.
-- **A load that never reached the card can't pay for a purchase.** Later purchases no longer wait for it.
+8. Each event id is stored once, and a finished one isn't acted on again. One that failed halfway gets an error answer, so Vibed sends it again.
+9. Recording Vibed's answer is safe to repeat by itself: the wallet is locked, and every payment, purchase and ledger entry has a unique key.
+10. [Background checks](ARCHITECTURE.md#background-checks) ask Vibed anyway, so a lost webhook only means a delay.
 
-### Consequences
+There is no rate limit. A request without a valid signature costs one hash and never reaches the database.
 
-- **FIFO order doesn't change**, and neither does the meaning of any existing entry. No existing row moves.
-- **New cards.** TRAZA confirms the first load only once the card is on. A card cancelled before that strands the money. One cancelled later would need a second new entry, from "on the card" to "unresolved".
-- Stranded proceeds can't fund another card load, so a user can have less available than they expect. That is accurate.
-- **TRAZA owes that money to the user.** The bucket records the amount. It doesn't pay it back, and holding it may have legal consequences.
+## Keeping sandbox and live apart
 
-### Regression tests
+- An answer from Vibed that doesn't say `"livemode": false` is refused. The price list is the one exception, because it is about no account.
+- The provider can be registered for the sandbox only. Registering it for live stops the server.
+- Sandbox records can hold only `sandbox_test` evidence, which PostgreSQL enforces.
+- Pages say "Sandbox", and purchases are labelled Sandbox/Test.
 
-1. All current accounting tests pass unchanged.
-2. A mixed history gives the same allocations with and without an unresolved load beside it.
-3. Buckets add up, and replaying the ledger agrees, after failed, underpaid and repeated events.
-4. A purchase after an unresolved load uses the next confirmed load.
-5. No sequence of events moves stranded money back to "available".
-6. A late `payment.completed` for an unresolved load is kept as a contradiction and raises an alert.
+## Accounting
 
-## Changes needed
+FIFO order and the meaning of existing ledger entries haven't changed.
 
-### Code
+- **A payment nobody has made yet** keeps its proceeds reserved until Vibed says that it was paid or has expired, after 24 hours.
+- **The price of a card** is part of the fee of the first load. It is stored and shown on its own. Sale proceeds used for it count as spent on fees.
+- **Money that Vibed holds** after a failed, underpaid or late payment is *unresolved* and never available. See [Money the provider holds](MONEY_TRAIL.md#money-the-provider-holds).
 
-| Area | Change |
-| --- | --- |
-| New `src/server/vibed/` | HTTP client, response checks, `CardsProvider` for Sandbox, webhook signature check and event translation |
-| `src/server/cards/provider.ts` | Issue a card. Return payment instructions. Add card states and unknown last 4 digits and balance |
-| `src/server/cards/service.ts` | Issue flow, first load, and handling of the new states |
-| `src/server/auth/service.ts` | Create a Sandbox workspace for someone who signed in with a wallet. Today switching to Sandbox is refused |
-| `src/server/jobs/background.ts` | A payment link stays open for 24 hours, but checks stop after about an hour and raise an alert. Waiting for payment needs a schedule of its own |
-| `src/server/providers.ts`, `config.ts` | Register for Sandbox only, and only when its settings are present |
-| New `/api/webhooks/vibed` | Outside the usual route wrapper, which demands TRAZA's own `Origin`. It needs the raw body, a size limit and its own rate limit |
-| Card pages | "Issuing", "switching on", "failed", "waiting for payment" and "unresolved" |
+This needs migrations `0005` and `0006`: see [Upgrading the database](DEPLOYMENT.md#upgrading-the-database).
 
-**The interface must never show a sandbox payment address, QR code or checkout link.** Someone could send real USDC to it. Sandbox offers a clearly labelled "Simulate payment" button instead.
+## Limits
 
-### Database
+1. **A load counts from when Vibed told TRAZA**, because a payment carries no completion time. A purchase made in the moments before that can't use it.
+2. **An unpaid payment can't be cancelled.** Vibed documents no way to. In live use, it would keep proceeds reserved and hold up wallet balance checks for a day.
+3. **Purchases are in US dollars.** Vibed's field is called `amount_usd`, and the shop's own currency isn't given. The purchase page says so.
+4. **Signing in to the sandbox isn't signing in to live.** Someone who has only used the sandbox has to sign in again.
 
-One additive migration, with no production run without approval:
+## Unknown until the first real test
 
-| Table | Change |
-| --- | --- |
-| `cards` | `provider_ref`, `last4`, `balance_micro` and `balance_as_of` may be empty. States `issuing`, `activating` and `failed`. A card that can be used must still have its last 4 digits |
-| `card_payments` (new) | Vibed's payment id, purpose, exact amount, amount received, expiry and status, for one card load |
-| `provider_events` | A hash of the raw body, to notice an event id reused with different contents |
-| Accounting | The columns and states [above](#accounting-proposal) |
+`npm run vibed:check -- --card online` shows most of this:
 
-`cards.provider_ref` has to be optional because the customer pays before the card exists. PostgreSQL can't use a new enum value in the transaction that adds it, and Drizzle runs pending migrations in one. The checks must compare as text, which a test on a fresh database will confirm.
+1. Whether every answer says `livemode`, and whether every date has a time zone. TRAZA refuses answers that don't.
+2. Whether reading a payment returns `purpose`, `amount_usd` and `pay_amount`, as opening one does.
+3. Whether repeating `POST /payments` with the same `Idempotency-Key` returns the first payment.
+4. How top-ups look in a card's transactions, and which words `status` uses.
 
-### Settings
+Webhooks need a public address, so these come later:
 
-| Variable | Rule |
-| --- | --- |
-| `VIBED_SANDBOX_API_KEY` | Must start with `vbd_test_`. A `vbd_live_` key stops the server |
-| `VIBED_SANDBOX_WEBHOOK_SECRET` | Required with the key |
-| `ENABLED_ENVIRONMENTS` | `sandbox` has to be added. Wallet sign-in currently also needs `live` |
+5. Where `livemode` sits in an event, and whether `test.ping` has it.
+6. Whether `data` names the payment as `payment.id` and the card as `card_id`.
 
-There will be **no setting for a live Vibed key** in this step, so live card operations can't be switched on by mistake.
+## Must be settled with Vibed before live
 
-### Keeping Sandbox and Live apart
+1. Can a failed or underpaid payment go back to the wallet that paid?
+2. What happens to an overpayment, or to a payment that arrives after the link expired?
+3. **Does a payment say which wallet paid?** Anyone can pay a one-time address. If someone else did, attributing it to this user's sales would be false. TRAZA must then see the transfer leave this user's wallet.
+4. Can a payment be cancelled? Is `pay_amount` ever recalculated?
+5. Does a refund name its purchase? **Without that, refunds are recorded but not applied.**
+6. Do the bank's card fees apply to API cards, and are they listed as transactions?
 
-- The adapter refuses any answer whose `livemode` isn't `false`.
-- A signed event with `livemode: true` is refused and raises an alert.
-- Sandbox records can hold only `sandbox_test` evidence. The database already enforces that.
-
-### Webhooks
-
-1. Read the raw bytes, up to 64 KB, and compare the HMAC-SHA256 in constant time before parsing.
-2. **Drop `card.otp` at once.** Store its id only.
-3. Check the rest against an exact shape. Store TRAZA's own event, never Vibed's raw body.
-4. Apply each event id once. The same id with other contents raises an alert.
-5. Refuse an event whose signed `created_at` is more than 3 days old. Vibed's retries end within a day.
-6. After a payment event, ask Vibed for the payment and act on that answer.
-
-## Unknown until Vibed answers
-
-**Blocks a part of the sandbox integration**
-
-1. The fields of `card.transaction`, and how its types are told apart. Real sandbox events should show this for purchases and declines.
-2. Whether a refund names its purchase. **Without that, refunds are recorded but not applied.**
-3. Whether `POST /payments` for a new card returns the card's id, and when.
-4. Whether repeating `POST /payments` with the same `Idempotency-Key` returns the first payment.
-5. Whether `id` in a webhook matches the id in the card's transaction list.
-
-**Must be settled before Live**
-
-6. Can a failed or underpaid payment go back to the wallet that paid?
-7. What happens to an overpayment, or a payment that arrives after the link expired?
-8. **Does a payment say which wallet paid?** Anyone can pay a one-time address. If someone else did, attributing it to this user's sales would be false, so TRAZA must see the transfer leave this user's wallet.
-9. Can a payment link be cancelled? If not, an abandoned load keeps its proceeds reserved for 24 hours. It can also hold up wallet balance checks for that long.
-10. Is `pay_amount` ever recalculated after the payment is created?
-11. Do the bank's card fees apply to API cards, and are they listed as transactions?
-
-## Assumptions we would make
-
-Each needs either a confirmation or a check in the code.
-
-- `amount_usd` is in US dollars because its name says so. The original currency isn't given, so TRAZA will say that it is unknown.
-- `description` is the merchant's name. TRAZA keeps rejecting values that look like a card number.
-- The credited amount is `amount_usd`, and the fee is `pay_amount` minus `amount_usd`.
-
-## Order of work
-
-1. The accounting decision, and the credentials.
-2. Client, settings and the separation of Sandbox and Live.
-3. The migration, on a throwaway database.
-4. Issuing, payments and activation.
-5. The webhook endpoint, tested with events captured from the sandbox. Personal and secret values are removed first.
-6. Purchases, once their fields are known. Refunds only if they name their purchase.
+Two decisions are TRAZA's own: whether to collect the mobile number a standard card needs, which is personal data, and how a customer gets unresolved money back.

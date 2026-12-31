@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { api, errorMessage } from "@/lib/api";
+import { ENVIRONMENT_LABEL } from "@/lib/evidence";
 import { connect, isRejection, signMessage, SUGGESTED_WALLETS, UnsupportedWalletError, useSolanaWallets, WALLET_KEY, type SolanaWallet } from "@/lib/wallets";
 import { Button } from "./ui/button";
 import { Notice } from "./ui/panel";
@@ -12,8 +13,11 @@ import { Notice } from "./ui/panel";
 type Step = { wallet: string; stage: "connecting" | "signing" | "verifying" };
 const STAGE = { connecting: "Approve the connection in your wallet", signing: "Sign the message in your wallet", verifying: "Checking your signature" };
 
-/** `fromDemo` is for a demo visitor who wants to use a wallet of their own. */
-export function SignIn({ demo, live, fromDemo }: { demo: boolean; live: boolean; fromDemo?: boolean }) {
+/**
+ * `opens` is the environment a wallet sign-in leads to, if there is one.
+ * `fromDemo` is for a demo visitor who wants to use a wallet of their own.
+ */
+export function SignIn({ demo, opens, fromDemo }: { demo: boolean; opens: "live" | "sandbox" | null; fromDemo?: boolean }) {
   const router = useRouter();
   const wallets = useSolanaWallets();
   // The page the server sends can't know which wallets this browser has.
@@ -75,11 +79,12 @@ export function SignIn({ demo, live, fromDemo }: { demo: boolean; live: boolean;
   return (
     <div className="space-y-8">
       {error && <Notice tone="bad"><span role="alert">{error}</span></Notice>}
-      {live && (
+      {opens && (
         <section aria-labelledby="wallet-heading">
           <h2 id="wallet-heading" className="font-semibold">Sign in with a Solana wallet</h2>
           <p className="mt-1 text-sm text-ink-2">You&apos;ll sign a message to prove the wallet is yours. It costs nothing, and TRAZA never asks for your recovery phrase.</p>
-          {fromDemo && <Notice className="mt-4">Signing in opens your own Live workspace and ends this demo. Its sample activity won&apos;t be there when you come back.</Notice>}
+          {opens === "sandbox" && <Notice className="mt-4">This opens the Sandbox, for testing with a test card. No USDC leaves your wallet.</Notice>}
+          {fromDemo && <Notice className="mt-4">Signing in opens your own {ENVIRONMENT_LABEL[opens]} workspace and ends this demo. Its sample activity won&apos;t be there when you come back.</Notice>}
           <div className="mt-4 space-y-2">
             {wallets.map((w) => {
               const active = step?.wallet === w.name;

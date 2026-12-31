@@ -1,3 +1,4 @@
+import { feeParts } from "@/lib/cards";
 import { EVIDENCE_BY_ENVIRONMENT, type AttributionStatus, type Environment, type EvidenceStatus } from "@/lib/evidence";
 import { ELIGIBLE_SALE_EVIDENCE } from "../money-trail/engine";
 import type { Trail } from "../money-trail/queries";
@@ -50,7 +51,7 @@ export type PublicReceipt = {
     signature?: string;
     explorerUrl?: string;
   }[];
-  fundings: { key: string; at: string; evidence: EvidenceStatus; creditedMicro?: string; feeMicro?: string }[];
+  fundings: { key: string; at: string; evidence: EvidenceStatus; creditedMicro?: string; feeMicro?: string; /** The part of the fee that paid for the card itself. */ issueFeeMicro?: string }[];
   /** How the purchase connects back. `sale` is null for the part with no recorded sale. */
   links: { sale: string | null; funding: string; micro?: string }[];
   returns: { kind: "refund" | "reversal"; at: string; evidence: EvidenceStatus; usdMicro?: string }[];
@@ -129,6 +130,7 @@ export function toPublicReceipt(input: {
       evidence: f.evidence,
       ...(p.showAmounts ? { creditedMicro: `${f.creditedMicro ?? 0n}` } : {}),
       ...(p.showAmounts && p.showFees ? { feeMicro: `${f.actualFeeMicro ?? 0n}` } : {}),
+      ...(p.showAmounts && p.showFees && f.issueFeeMicro ? { issueFeeMicro: `${feeParts(f).issue}` } : {}),
     })),
     links: trail.links.map((l) => ({
       sale: l.saleId ? saleKey.get(l.saleId)! : null,

@@ -55,7 +55,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   // Leave nothing unfinished for the next test's run to pick up.
   await db().update(operationChecks).set({ status: "settled" });
-  await db().update(cardFundings).set({ status: "cancelled" }).where(sql`status in ('reserved', 'processing', 'unknown')`);
+  await db().update(cardFundings).set({ status: "cancelled" }).where(sql`status in ('awaiting_payment', 'reserved', 'processing', 'unknown')`);
   await db().update(trades).set({ status: "cancelled" }).where(sql`status in ('signed', 'submitted', 'confirmed')`);
 });
 

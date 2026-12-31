@@ -91,8 +91,8 @@ export async function simulateTransfer(session: Session, amountMicro: bigint) {
 
 async function cardOf(tx: Tx, scope: Scope) {
   const [card] = await tx.select().from(cards).where(and(eq(cards.walletId, scope.walletId), eq(cards.environment, "demo")));
-  if (!card) throw notFound("card");
-  return card;
+  if (!card?.providerRef) throw notFound("card");
+  return { ...card, providerRef: card.providerRef };
 }
 
 async function purchaseOf(tx: Tx, scope: Scope, id: string) {

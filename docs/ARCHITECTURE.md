@@ -9,6 +9,7 @@ src/lib                 Shared, dependency-free: money, evidence, diagram geomet
 src/server/auth         Sign-in challenges, signature checks, sessions
 src/server/trading      Trading provider interface, trade lifecycle, checks on what a wallet signs
 src/server/cards        Cards provider interface and funding lifecycle
+src/server/vibed        Vibed's Cards API: client, sandbox provider, webhooks, connection check
 src/server/payments     Normalised payment events, applied exactly once
 src/server/money-trail  Ledger, allocation engine, read queries
 src/server/receipts     Receipt lifecycle, public projection, share image
@@ -36,7 +37,7 @@ Trail diagrams share one layout function (`src/lib/flow.ts`). It converts amount
 
 ## Database
 
-PostgreSQL with Drizzle. The schema is `src/server/db/schema.ts`. Migrations `0001_ledger_guards` and `0003_reconciliation_guards` add the triggers, and `0005_unresolved_money` extends the one that checks reversals.
+PostgreSQL with Drizzle. The schema is `src/server/db/schema.ts`. Migrations `0001_ledger_guards` and `0003_reconciliation_guards` add the triggers, and `0005_unresolved_money` extends the one that checks reversals. `0006_cards_sandbox` lets a card or a payment be unfinished.
 
 - **Isolation is structural.** Financial tables use composite foreign keys on `(id, wallet_id, environment)`. PostgreSQL refuses an allocation that links two wallets or two environments, even if application code asks for it.
 - **Evidence matches the environment.** Check constraints stop a live row holding `sample`, and a demo row holding `verified_solana`.
@@ -80,11 +81,11 @@ Any browser wallet that registers through Wallet Standard with `standard:connect
 
 ## Providers
 
-`TradingProvider` and `CardsProvider` are the only ways to reach a venue or card issuer. `providers.ts` registers the demo implementations for `demo` and nothing else, and refuses to start if a provider is registered for an environment other than its own. Any other environment gets a "not connected" error, never sample data.
+`TradingProvider` and `CardsProvider` are the only ways to reach a venue or card issuer. `providers.ts` registers the demo implementations for `demo`, and [Vibed's sandbox](CARDS_SANDBOX_PLAN.md) for cards in `sandbox`, which counts as connected once its key is set. It refuses to start if a provider is registered for an environment other than its own. Anything without a provider gets a "not connected" error, never sample data.
 
 The demo providers behave like remote services. They keep their own order book, move through states over time, settle at amounts that differ from the quote, and can fail or time out.
 
-Card funding uses three separate steps: reserve in a transaction, call the provider outside it, then settle in another. A crash between steps leaves a pending record that background checks resolve. Open pages also call `/api/operations/sync` while anything is pending.
+Card funding uses three separate steps: reserve in a transaction, call the provider outside it, then settle in another. A crash between steps leaves a pending record that background checks resolve. Where the customer pays the provider directly, as with Vibed, TRAZA opens the payment first. That moves no money, and its exact price is what gets reserved. Open pages also call `/api/operations/sync` while anything is pending.
 
 ## Background checks
 
@@ -92,6 +93,8 @@ Card funding uses three separate steps: reserve in a transaction, call the provi
 
 - **Operations.** Every unfinished trade and funding is scheduled. The provider is asked for its status, and the same service code a browser uses applies the answer.
 - **Retries.** The wait starts at 5 seconds and doubles, up to 15 minutes. After 12 attempts, about an hour, the operation becomes `needs_review`, with an audit record and an alert. Its reservation stays.
+- **Payments nobody has made yet.** Checked every minute for half an hour, then every 10 minutes. These checks aren't counted as attempts until an hour after the payment expires.
+- **Cards.** Where a provider has to be asked, the cards of people who are signed in are checked every 10 minutes, up to 20 per round.
 - **Overlap.** Workers claim operations with row locks and a 3-minute lease, so several can run at once.
 - **Wallets.** Wallets with unused proceeds are checked every 5 minutes, up to 20 per round.
 - **Health.** The job is unhealthy after three failures in a row or 15 minutes without success. Alerts carry record ids and codes, never amounts or addresses.
@@ -100,6 +103,6 @@ An environment that isn't enabled isn't processed.
 
 ## Environments
 
-Only Demo is on by default. Demo, Sandbox and Live share one database with separate rows. A demo visitor can't leave Demo. A signed-in wallet can switch, and gets a separate demo wallet. Switching to Sandbox fails with a clear error until a sandbox provider exists. Turning an environment off also ends the use of sessions opened in it. Set `ENABLED_ENVIRONMENTS=live` to remove the demo from a deployment. Production can also run each environment with its own `DATABASE_URL`.
+Only Demo is on by default. Demo, Sandbox and Live share one database with separate rows. A demo visitor can't leave Demo. Signing in with a wallet leads to Live where that is on, and otherwise to Sandbox if it has a provider. From there someone can switch, and gets a separate workspace in each environment. A live one is only ever created by signing in to Live. Turning an environment off also ends the use of sessions opened in it. Set `ENABLED_ENVIRONMENTS=live` to remove the demo from a deployment. Production can also run each environment with its own `DATABASE_URL`.
 
 Resetting the demo retires the old wallet and creates a new one. Nothing is deleted.

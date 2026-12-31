@@ -1,6 +1,6 @@
 # Vibed integration mapping
 
-How Vibed's documented APIs line up with TRAZA's provider interfaces, and exactly what has to be built or changed. **None of it is built, and no Vibed endpoint has been called.**
+How Vibed's documented APIs line up with TRAZA's provider interfaces, and what has to be built or changed. **Cards are built for Vibed's sandbox only, and nothing has been tried against Vibed yet**: see [Cards API sandbox](CARDS_SANDBOX_PLAN.md). Trading isn't built.
 
 Everything about Vibed on this page comes from its public documentation as read on 31 December 2026: the [API docs](https://vibed.cards/developers/docs), [llms.txt](https://vibed.cards/llms.txt), [OpenAPI 2.1.0](https://vibed.cards/openapi.json), [Cards API](https://vibed.cards/cards-api) and [fees](https://vibed.cards/docs). "Not documented" means we didn't find it there. What we would need to know is under [Questions for Vibed](#questions-for-vibed).
 
@@ -11,9 +11,9 @@ Everything about Vibed on this page comes from its public documentation as read 
 | Find a token | Terminal: search, token list, market data | An adapter, and a rule for which tokens to list |
 | Sell it | Terminal: quote, build, submit | An adapter, four interface extensions, and signing in the browser |
 | Verify the sale | Nothing, and TRAZA doesn't need it to | [A decision to recognise 0x](#decisions-needed-first), or most sales won't verify |
-| Get a card | Cards: issue a card | A new method, a new flow and new card states |
-| Fund it | Cards: a payment the customer makes, or a load from a prepaid balance | A decision between the two, then an extension |
-| Hear about purchases | Cards: webhooks | A webhook route, and the exact fields, which aren't documented |
+| Get a card | Cards: issue a card | Built for the sandbox. Bought with the first load |
+| Fund it | Cards: a payment the customer makes, or a load from a prepaid balance | Built for the sandbox, with the customer's payment. Live needs a USDC transfer to sign |
+| Hear about purchases | Cards: webhooks, or a card's list of transactions | Built for the sandbox. The exact fields of the webhook aren't documented, so TRAZA reads the list |
 | Attribute, and make a receipt | | Nothing. The engine, the ledger and receipts stay as they are |
 
 ## Access
@@ -25,7 +25,7 @@ Everything about Vibed on this page comes from its public documentation as read 
 | How to get one | Sign in at vibed.cards/developers. Free | The same place, in the Terminal tab |
 | Test mode | Yes: a `vbd_test_` key, a fake $1,000, the same endpoints | None documented. Testing a sale means a small real one |
 
-TRAZA would call both from its server, because its pages may talk only to TRAZA itself. New settings: the Cards API key, its webhook secret, the terminal key, and a test key for the sandbox.
+TRAZA calls the Cards API from its server, and would do the same with the Terminal, because its pages may talk only to TRAZA itself. The test key and its webhook secret [have settings](CARDS_SANDBOX_PLAN.md#settings). A live key and a terminal key don't.
 
 ## Trading
 
@@ -65,25 +65,27 @@ Interface: `CardsProvider` in `src/server/cards/provider.ts`.
 
 | TRAZA method | Vibed's documentation | Fit |
 | --- | --- | --- |
-| `getCard` | `GET /cards/{id}`: `status`, `last4`, `balance_usd`, `frozen`, `activation_pending`, `balance_as_of` | **Extend.** Before a card is switched on, its last 4 digits and balance are unknown. TRAZA requires both, and has no "switching on" or "failed" state |
-| `setFrozen` | `POST /cards/{id}/freeze` and `/unfreeze` | **Adapter** |
-| `quoteFunding` | `GET /pricing`. The exact price comes from `POST /payments` | **Extend.** The price depends on the type of card, which TRAZA doesn't pass |
-| `fund` | `POST /payments` or `POST /cards/{id}/topup` | **Extend.** See [Funding](#funding) |
-| `getFundingStatus` | `GET /payments/{id}`: `waiting`, `paid`, `processing`, `completed`, `failed`, `expired`, `underpaid` | **Extend.** `waiting` and `underpaid` have no counterpart |
+| `getCard` | `GET /cards/{id}`: `status`, `last4`, `balance_usd`, `frozen`, `activation_pending`, `balance_as_of` | **Built.** Last 4 digits and balance may be unknown, and "switching on" and "failed" are states of their own |
+| `setFrozen` | `POST /cards/{id}/freeze` and `/unfreeze` | **Built** |
+| `quoteFunding` | `GET /pricing` | **Built.** An estimate for the chosen type of card. The exact price comes with the payment |
+| `openPayment` | `POST /payments`, for a new card or a load | **Built.** A standard card needs the customer's mobile number, which is personal data. An `online` card doesn't |
+| `getFundingStatus` | `GET /payments/{id}`: `waiting`, `paid`, `processing`, `completed`, `failed`, `expired`, `underpaid` | **Built.** There is no webhook for the switch-on, so a new card is asked about until it is on. After 10 minutes Vibed cancels it |
+| `listTransactions` | `GET /cards/{id}/transactions` | **Built** for purchases and declines. Refunds and top-ups are only noted |
+
+"Built" means for the sandbox, from the documentation alone.
 
 Documented by Vibed, with nothing in TRAZA to connect it to:
 
 | Vibed | What TRAZA would need |
 | --- | --- |
-| `POST /cards` | A method and a flow to issue a card. A standard card needs the customer's mobile number, which is personal data TRAZA doesn't collect today. An `online` card doesn't |
-| `activation_pending` | A state that is checked every 30 to 60 seconds. There is no webhook for the switch-on. After 10 minutes without one the card is cancelled |
+| `POST /cards`, `POST /cards/{id}/topup` | Nothing. They spend TRAZA's own prepaid balance. See [Funding](#funding) |
 | `GET /cards/{id}?reveal=true` | A way to show the number and CVV without storing or logging them, behind a fresh wallet signature, because [a session can outlive the wallet's permission](WALLET_TESTING.md#a-limit-we-accept). Some cards return a single-use `details_url` instead, which would suit TRAZA better |
 | `POST /cards/{id}/wallet-code` | A button for Apple Pay and Google Pay |
 | `GET /cards/{id}/codes`, `card.otp` | A panel for one-time codes. They must never be stored |
 
-Prices on that date: a card costs $20.10 and an online card $10.05. A top-up costs 3%, from $9, with a first one of at least $10. An online card's top-up costs 3.8% + $0.10, from $5.
+Prices documented on that date: a card costs $20.10 and an online card $10.05. A top-up costs 3%, from $9, with a first one of at least $10. An online card's top-up costs 3.8% + $0.10, from $5. **None of these prices is in the code.** TRAZA asks for them each time, and `npm run vibed:check` shows what Vibed charges now. Only the $10 and $9 minimums are written down, since Vibed's price list doesn't include them.
 
-Amounts are JSON numbers in dollars. The adapter converts them through their decimal text, never by multiplying. It sends the funding's id as `Idempotency-Key`, and TRAZA's id for the wallet as `client_ref`, which is how Vibed groups cards and money by customer.
+Amounts are JSON numbers in dollars. The adapter converts them through their decimal text, never by multiplying. It sends an `Idempotency-Key` made from the wallet's id and the key of the person's confirmation, and TRAZA's id for the wallet as `client_ref`, which is how Vibed groups cards and money by customer.
 
 ### Funding
 
@@ -94,30 +96,27 @@ Amounts are JSON numbers in dollars. The adapter converts them through their dec
 | If it fails, or too little arrives | The money is **in TRAZA's API balance**, not in the user's wallet | It returns to TRAZA's balance |
 | Custody | Only when something fails | Always |
 
-**We recommend the customer payment.** It needs:
+**TRAZA uses the customer payment.** In the sandbox, Vibed pretends that it was made. Live still needs:
 
-- `fund` to return what to pay, where, and until when, with a "waiting for payment" state. Payment links last 24 hours, but TRAZA's background checks give up after about an hour.
 - A USDC transfer that TRAZA builds itself, with checks as strict as those for sales.
-- A policy for money that lands in TRAZA's balance. Today a failed or reversed funding makes the proceeds available again, which would be untrue here.
-- Patience with new cards. A payment for one can be `completed` and still end as `failed`, if the card isn't switched on within 10 minutes. TRAZA should confirm the first load only once the card is on.
+- A policy for paying back money that lands in TRAZA's balance. It is recorded as [unresolved](MONEY_TRAIL.md#money-the-provider-holds) and never becomes available again, but nothing returns it to the customer yet.
+
+A payment for a new card can be `completed` and still end as `failed`, if the card isn't switched on within 10 minutes. So the first load is confirmed only once the card is on.
 
 ### Events
 
-Vibed posts JSON with `id`, `type`, `created_at` and `data`. `X-Vibed-Signature` is an HMAC-SHA256 of the raw body, in hex. Without a 2xx answer within 8 seconds, it sends the same `id` again after 1, 5 and 15 minutes, then after 1, 3, 6 and 12 hours. Nothing is documented after that, so a longer outage needs a catch-up from `GET /payments/{id}` and `GET /cards/{id}/transactions`.
+Vibed posts JSON with `id`, `type`, `created_at` and `data`. `X-Vibed-Signature` is an HMAC-SHA256 of the raw body, in hex. Without a 2xx answer within 8 seconds, it sends the same `id` again after 1, 5 and 15 minutes, then after 1, 3, 6 and 12 hours. Nothing is documented after that.
 
-| Vibed event | TRAZA event | Gap |
+TRAZA never records what an event says. Each one is a reason to ask Vibed's API, whose fields are better documented. How an event is checked and applied is under [Webhooks](CARDS_SANDBOX_PLAN.md#webhooks).
+
+| Vibed event | What TRAZA does | Gap |
 | --- | --- | --- |
-| `payment.completed` | `funding.confirmed` | None for a top-up. For a new card, wait until it is on |
-| `payment.expired` | `funding.failed` | Only once TRAZA has checked that nothing was paid |
-| `payment.failed`, `payment.underpaid` | None | The money is in TRAZA's API balance. Waits for the policy above |
-| `topup.completed`, `topup.failed` | None | Only used if TRAZA pays |
-| `card.transaction` | `purchase.completed`, `purchase.declined` or `refund.completed` | **The fields of `data` aren't documented.** Nor is a link from a refund to its purchase, or the original currency |
-| `card.issued` | None | New card states |
-| `card.failed` | `funding.reversed`, if the first load was confirmed | The price and the top-ups are in TRAZA's API balance. Waits for the policy too |
-| `card.otp` | None | Its body holds a one-time code, so it must be neither stored nor logged |
-| `balance.low`, `test.ping` | None | An operator alert, and a plain 200 |
-
-The webhook route has to read the raw body, check the signature in constant time, and keep sandbox and live apart by `livemode`, because both arrive at the same address. No timestamp is documented for the signature, but a replay does nothing: TRAZA applies each event `id` once.
+| `payment.completed`, `payment.failed`, `payment.expired`, `payment.underpaid` | Asks for the payment | None |
+| `card.issued`, `card.failed` | Asks for the card and its open payments | None |
+| `card.transaction` | Asks for the card's transactions | The list doesn't say how to tell a refund from a top-up, which purchase a refund belongs to, or the original currency |
+| `topup.completed`, `topup.failed` | Asks for the card | None |
+| `card.otp` | Nothing. Its body holds a one-time code, so no part of it is stored or logged | A panel for the cardholder |
+| `balance.low`, `test.ping` | Nothing | `balance.low` could alert an operator |
 
 ## Interface extensions, in one list
 
@@ -127,11 +126,8 @@ The webhook route has to read the raw body, check the signature in constant time
 | `Preparation`, table `trade_preparations`, `submit` | Carry the provider's fingerprint from `prepare` to `submit` |
 | `TradingProvider.getStatus` | Add the signature |
 | `src/server/solana/rpc.ts` | Add a transaction's status, all of a wallet's token accounts, its SOL balance, and whether a blockhash is still valid |
-| `CardSnapshot`, table `cards` | Allow unknown last 4 digits and balance. Add "switching on" and "failed" |
-| `CardsProvider` | Add issuing a card, showing its details and adding it to a phone wallet |
-| `CardsProvider.quoteFunding` | Add the card |
-| `CardsProvider.fund`, `FundingState` | Return payment instructions. Add "waiting for payment" and "underpaid" |
-| `src/app/api/webhooks/vibed/route.ts` | New |
+| `CardsProvider` | Add showing a card's details and adding it to a phone wallet |
+| `CardsProvider.openPayment` | For Live, return what to pay, where and until when |
 | `src/components/trade/trade-desk.tsx` | Ask the wallet for the signature |
 
 ## Decisions needed first
@@ -139,9 +135,9 @@ The webhook route has to read the raw body, check the signature in constant time
 Nothing here has been changed. The first three touch the accounting and verification rules that Phase 1 protects.
 
 1. **Recognise 0x as an exchange.** Vibed's website names 0x as the router for its own swaps and terminal. The API's documentation doesn't name one. TRAZA verifies only sales through programs in `src/server/solana/programs.ts`, and 0x isn't one. Of 24 real USDC sales through 0x, today's rules verify 1. With 0x added they would verify all 24. **Until 0x is added, TRAZA would refuse most of them before asking the wallet to sign.** See the [proposal](0X_VERIFICATION_PROPOSAL.md).
-2. **Who holds the money when a card load fails**, and how it gets back to the user. See the [accounting proposal](CARDS_SANDBOX_PLAN.md#accounting-proposal).
+2. **How a customer gets their money back when a card load fails.** TRAZA now records what is owed as [unresolved](MONEY_TRAIL.md#money-the-provider-holds). Paying it back waits for Vibed's answer.
 3. **Bank fees.** For Vibed's own cards, the fee page lists small amounts the bank takes from the card balance, such as $0.30 on a purchase under $50 and $0.10 for a declined payment. TRAZA's ledger has no entry for them. If they apply to API cards too, its card balance would drift from Vibed's.
-4. **Who pays for the card.** $20.10 before the first dollar is spent.
+4. **Who pays for the card.** The customer, as a separate fee shown before they confirm. Decided on 31 December 2026.
 5. **Buying tokens on Live.** TRAZA has no checks for a purchase, so it refuses to offer one for signing.
 
 ## Questions for Vibed
@@ -167,8 +163,8 @@ Nothing here has been changed. The first three touch the accounting and verifica
 
 ## Order of work
 
-1. A free sandbox key. Its webhooks have the live shapes, so capturing `card.transaction` events should settle much of questions 10 to 13.
-2. The decisions above, 0x first.
-3. The webhook route and the Cards adapter against the sandbox, registered for Sandbox only.
+1. A free sandbox key and [the first real test](CARDS_SANDBOX_PLAN.md#the-first-real-test). Its webhooks have the live shapes, so capturing `card.transaction` events should settle much of questions 10 to 13.
+2. Whatever that test shows to be different from the documentation.
+3. The decisions above, 0x first.
 4. Wallet signing in the browser, then the Terminal adapter.
 5. One small real sale, supervised, before Live is opened to anyone.

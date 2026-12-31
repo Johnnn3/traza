@@ -145,7 +145,8 @@ describe("upgrading a database that already has records", () => {
       for (const [i, row] of after[table]!.entries()) expect(row, table).toMatchObject(before[table]![i]!);
     }
     for (const row of [...after.sale_proceeds!, ...after.allocations!]) expect(row.unresolved_micro).toBe(0);
-    for (const row of after.card_fundings!) expect(row).toMatchObject({ received_micro: null, unresolved_at: null });
+    for (const row of after.card_fundings!) expect(row).toMatchObject({ received_micro: null, unresolved_at: null, issue_fee_micro: null, payment_expires_at: null });
+    for (const row of after.cards!) expect(row).toMatchObject({ kind: null, checked_at: null });
 
     // The current code reads the old ledger the same way.
     expect(await reconcile(scope)).toEqual([]);
@@ -157,5 +158,27 @@ describe("upgrading a database that already has records", () => {
     const { funding } = await beginFunding(scope, { cardId: CARD, idempotencyKey: "after", requestedMicro: usd(10), estimatedFeeMicro: 0n, provider: "test", initiatedAt: t(30), attributableMicro: usd(47), balanceCheckId: null });
     expect((await slices(funding.id)).map((s) => [s.saleProceedsId, s.amountMicro])).toEqual([[SALE_1, usd(7)], [SALE_2, usd(3)]]);
     expect(await reconcile(scope)).toEqual([]);
+  });
+  it("lets a card and a payment be unfinished, but never usable or payable without what that takes", async () => {
+    const add = (table: string, row: Row) => {
+      const values = { ...mine, provider: "test", ...row };
+      return client.query(`insert into ${table} (${Object.keys(values).join(", ")}) values (${Object.keys(values).map((_, i) => `$${i + 1}`).join(", ")})`, Object.values(values));
+    };
+    const refused = (constraint: string) => expect.objectContaining({ constraint });
+
+    await add("cards", { id: id(300), currency: "USD", status: "issuing", kind: "online" });
+    const [unfinished] = (await client.query("select provider_ref, last4, balance_micro, balance_as_of from cards where id = $1", [id(300)])).rows;
+    // Nothing is known about it yet, and that isn't the same as an empty balance.
+    expect(unfinished).toEqual({ provider_ref: null, last4: null, balance_micro: null, balance_as_of: null });
+    const card = { currency: "USD", provider_ref: "card-2", last4: "0000" };
+    for (const missing of [{ last4: null }, { provider_ref: null }]) {
+      for (const status of ["active", "frozen"]) await expect(add("cards", { ...card, ...missing, id: id(301), status })).rejects.toEqual(refused("cards_usable"));
+    }
+    await expect(add("cards", { ...card, id: id(301), kind: "metal" })).rejects.toEqual(refused("cards_kind"));
+
+    const payment = { card_id: CARD, idempotency_key: "payment", status: "awaiting_payment", provider_ref: "ref-3", payment_expires_at: t(90), requested_micro: usd(25), estimated_fee_micro: usd(11), issue_fee_micro: usd(10), initiated_at: t(40) };
+    for (const missing of [{ provider_ref: null }, { payment_expires_at: null }]) await expect(add("card_fundings", { ...payment, ...missing })).rejects.toEqual(refused("card_fundings_awaiting_payment"));
+    for (const issue_fee_micro of [0n, usd(12)]) await expect(add("card_fundings", { ...payment, issue_fee_micro })).rejects.toEqual(refused("card_fundings_issue_fee"));
+    await add("card_fundings", payment);
   });
 });

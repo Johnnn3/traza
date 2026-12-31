@@ -55,7 +55,7 @@ export function receiptView(r: PublicReceipt) {
     ...r.fundings.map((f) => ({
       tone: "funding" as const,
       title: "Funded virtual card",
-      detail: f.creditedMicro ? `${formatUsd(f.creditedMicro)} credited${f.feeMicro ? `, ${formatUsd(f.feeMicro)} fee` : ""}` : null,
+      detail: f.creditedMicro ? `${formatUsd(f.creditedMicro)} credited${f.feeMicro ? `, ${formatUsd(f.feeMicro)} fee` : ""}${f.issueFeeMicro ? ` including ${formatUsd(f.issueFeeMicro)} for the card itself` : ""}` : null,
       at: f.at,
       evidence: f.evidence,
       signature: undefined,

@@ -1,6 +1,6 @@
 import type { WalletAccount } from "@wallet-standard/base";
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { accountLost, isRejection, signMessage, UnsupportedWalletError, type SolanaWallet } from "@/lib/wallets";
 import { POST as logout } from "@/app/api/auth/logout/route";
 import { POST as nonce } from "@/app/api/auth/nonce/route";
@@ -10,7 +10,7 @@ import { POST as quote } from "@/app/api/trades/route";
 import { createSignInChallenge, getSession, NONCE_TTL_MS, SESSION_TTL_MS, verifySignIn } from "@/server/auth/service";
 import { closeDb, db, schema } from "@/server/db";
 import { enforceLimit } from "@/server/http/rate-limit";
-import { Browser, keypair } from "./helpers/http";
+import { Browser, keypair, ORIGIN } from "./helpers/http";
 
 // Wallet sign-in needs the live environment, which is off unless an operator turns it on.
 process.env.ENABLED_ENVIRONMENTS = "demo,live";
@@ -226,5 +226,18 @@ describe("sessions", () => {
     await enforceLimit(limit, "a");
     await enforceLimit(limit, "b");
     await expect(enforceLimit(limit, "a")).rejects.toThrow(/Too many/);
+  });
+  it("tells visitors apart only by what a proxy it trusts says", async () => {
+    const keys = async (trusted: string) => {
+      vi.resetModules();
+      vi.stubEnv("TRUST_PROXY", trusted);
+      const { clientKey } = await import("@/server/http/rate-limit");
+      return [undefined, "1.1.1.1", "2.2.2.2, 1.1.1.1"].map((from) => clientKey(new Request(ORIGIN, { headers: from ? { "x-forwarded-for": from } : {} })));
+    };
+    // The proxy adds the address it sees at the end. Anything before that was sent by the visitor.
+    expect(await keys("true")).toEqual(["unknown", "1.1.1.1", "1.1.1.1"]);
+    // Without a proxy, all of it was.
+    expect(await keys("false")).toEqual(["shared", "shared", "shared"]);
+    vi.unstubAllEnvs();
   });
 });

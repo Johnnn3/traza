@@ -14,8 +14,11 @@ type Reversal = typeof reversals.$inferSelect;
 /**
  * A funding in one of these states may already have put credit on the card.
  * "unresolved" isn't one of them: the provider said that the card didn't get it.
+ * Neither is "awaiting_payment": the provider said that nobody has paid yet.
  */
 export const FUNDING_IN_FLIGHT = ["reserved", "processing", "unknown"] as const;
+/** Every funding that has no outcome yet. */
+export const FUNDING_OPEN = ["awaiting_payment", ...FUNDING_IN_FLIGHT] as const;
 
 /* ---------- restoring what a purchase used ---------- */
 

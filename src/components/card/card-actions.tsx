@@ -1,15 +1,18 @@
 "use client";
-import { Snowflake, Sun } from "lucide-react";
+import { RefreshCw, Snowflake, Sun } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { Field, inputClass } from "@/components/ui/field";
 import { Notice, Panel, PanelHeader } from "@/components/ui/panel";
+import { Segmented } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
 import { api, ApiError, errorMessage } from "@/lib/api";
+import type { Environment } from "@/lib/evidence";
 import { CURRENCY_EXPONENT, formatFiat, formatUnits, formatUsd, parseMicro, parseUnits, unitsToDecimal } from "@/lib/money";
+import type { FundingView } from "./fund-form";
 
 export function FreezeButton({ frozen }: { frozen: boolean }) {
   const router = useRouter();
@@ -33,6 +36,104 @@ export function FreezeButton({ frozen }: { frozen: boolean }) {
       }}
     >
       {!busy && (frozen ? <Sun aria-hidden /> : <Snowflake aria-hidden />)} {frozen ? "Unfreeze card" : "Freeze card"}
+    </Button>
+  );
+}
+
+/** For providers that have to be asked what happened. Asks by itself when the last answer is old. */
+export function RefreshCardButton({ stale }: { stale: boolean }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const run = useCallback(async () => {
+    await api("/api/card/sync");
+    router.refresh();
+  }, [router]);
+  useEffect(() => {
+    // The page says when its figures are from, so a failed refresh needs no message of its own.
+    if (stale) run().catch(() => {});
+  }, [stale, run]);
+  return (
+    <Button
+      variant="secondary"
+      loading={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await run();
+          toast("Card checked");
+        } catch (e) {
+          toast(errorMessage(e), "bad");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {!busy && <RefreshCw aria-hidden />} Check now
+    </Button>
+  );
+}
+
+/** Sandbox only. Vibed's sandbox stands in for the shop, and nothing is paid. */
+export function SimulateTestPurchase() {
+  const router = useRouter();
+  const toast = useToast();
+  const [merchant, setMerchant] = useState("Test shop");
+  const [text, setText] = useState("12.50");
+  const [outcome, setOutcome] = useState<"approved" | "declined">("approved");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    const amount = parseUnits(text, 2);
+    if (!amount) return setErrors({ amountMinor: "Enter a valid amount." });
+    setBusy(true);
+    setErrors({});
+    try {
+      await api("/api/sandbox/purchases", { amountMinor: `${amount}`, merchant, outcome });
+      toast(outcome === "approved" ? "Test purchase made" : "Test purchase declined");
+      router.refresh();
+    } catch (e) {
+      setErrors(e instanceof ApiError && Object.keys(e.fields).length ? e.fields : { form: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel className="border-dashed border-line-strong">
+      <PanelHeader title="Simulate a purchase" description="Sandbox only. Vibed's test system plays the shop, and no payment is made." />
+      <form noValidate className="space-y-4 px-5 pb-5" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <Field label="Shop" autoComplete="off" maxLength={40} value={merchant} error={errors.merchant} onChange={(e) => { setMerchant(e.target.value); setErrors({}); }} />
+        <Field label="Amount" inputMode="decimal" autoComplete="off" value={text} error={errors.amountMinor ?? errors.amount} suffix="USD" onChange={(e) => { setText(e.target.value); setErrors({}); }} />
+        <Segmented label="Outcome" value={outcome} onChange={setOutcome} options={[{ value: "approved", label: "Approved" }, { value: "declined", label: "Declined" }]} />
+        {errors.form && <Notice tone="bad"><span role="alert">{errors.form}</span></Notice>}
+        <Button type="submit" className="w-full" loading={busy}>Simulate purchase</Button>
+      </form>
+    </Panel>
+  );
+}
+
+/** Sandbox only. Vibed's sandbox pretends that the USDC arrived. */
+export function SimulatePaymentButton({ id, onPaid }: { id: string; onPaid?: (funding: FundingView) => void }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      loading={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          const { funding } = await api<{ funding: FundingView }>(`/api/sandbox/fundings/${id}/pay`);
+          onPaid?.(funding);
+          router.refresh();
+        } catch (e) {
+          toast(errorMessage(e), "bad");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      Simulate payment
     </Button>
   );
 }
@@ -189,12 +290,9 @@ export function SimulatePricing({ id }: { id: string }) {
   );
 }
 
-export function CardDetailsNote({ isDemo }: { isDemo: boolean }) {
-  return (
-    <Notice>
-      {isDemo
-        ? "This sample card has no number, expiry date or security code, because it isn't a real card."
-        : "TRAZA doesn't store your full card number, expiry date or security code."}
-    </Notice>
-  );
-}
+const DETAILS: Record<Environment, string> = {
+  demo: "This sample card has no number, expiry date or security code, because it isn't a real card.",
+  sandbox: "This is a test card. It can't pay for anything, and TRAZA doesn't ask Vibed for its number, expiry date or security code.",
+  live: "TRAZA doesn't store your full card number, expiry date or security code.",
+};
+export const CardDetailsNote = ({ environment }: { environment: Environment }) => <Notice>{DETAILS[environment]}</Notice>;

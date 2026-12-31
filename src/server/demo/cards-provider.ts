@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { mulDiv } from "@/lib/money";
-import type { CardsProvider, CardSnapshot, FundingState } from "../cards/provider";
+import type { CardSnapshot, FundingState, RequestedFundings } from "../cards/provider";
 import { db, schema } from "../db";
 import { notFound } from "../errors";
 import { ProviderRejectedError } from "../trading/provider";
@@ -14,15 +14,17 @@ const SETTLES_AFTER = 2_200;
 /** An "uncertain" demo funding stays unresolved this long, then turns out to have worked. */
 const UNCERTAIN_FOR = 12_000;
 
-export class DemoCardsProvider implements CardsProvider {
+export class DemoCardsProvider implements RequestedFundings {
   readonly id = "demo-cards";
   readonly environment = "demo" as const;
   readonly canFreeze = true;
+  /** Every demo workspace starts with a sample card. */
+  readonly issues = [];
 
   async getCard({ walletId, ref }: { walletId: string; ref: string }): Promise<CardSnapshot> {
     const [card] = await db().select().from(cards).where(and(eq(cards.walletId, walletId), eq(cards.environment, "demo"), eq(cards.providerRef, ref)));
     if (!card) throw notFound("card");
-    return { ref, last4: card.last4, currency: card.currency, status: card.status, balanceMicro: (await balances(db(), walletId))[CARD_BALANCE] ?? 0n };
+    return { ref, last4: card.last4, currency: card.currency, status: card.status, balanceMicro: (await balances(db(), walletId))[CARD_BALANCE] ?? 0n, balanceAsOf: new Date() };
   }
 
   async setFrozen() {
@@ -30,10 +32,10 @@ export class DemoCardsProvider implements CardsProvider {
   }
 
   async quoteFunding(creditMicro: bigint) {
-    return { creditMicro, feeMicro: DEMO_FEE.flatMicro + mulDiv(creditMicro, DEMO_FEE.bps, 10_000n), feeDescription: DEMO_FEE.description };
+    return { creditMicro, feeMicro: DEMO_FEE.flatMicro + mulDiv(creditMicro, DEMO_FEE.bps, 10_000n), issueFeeMicro: 0n, feeDescription: DEMO_FEE.description };
   }
 
-  async fund(input: Parameters<CardsProvider["fund"]>[0]) {
+  async fund(input: Parameters<RequestedFundings["fund"]>[0]) {
     const op = await submitOnce(
       {
         ref: `SAMPLE-LOAD-${randomBytes(12).toString("hex")}`,

@@ -1,15 +1,16 @@
-import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import bs58 from "bs58";
 
 export const ORIGIN = "http://localhost:3000";
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string> | undefined> }) => Promise<Response>;
 
-/** Calls route handlers the way a browser would, keeping cookies between requests. */
+/** Calls route handlers the way a browser would, keeping cookies between requests. Each one has an address of its own. */
 export class Browser {
   cookies = new Map<string, string>();
+  private readonly address = [10, ...randomBytes(3)].join(".");
   async call(handler: Handler, body?: unknown, opts: { method?: string; params?: Record<string, string>; origin?: string | null; url?: string } = {}) {
     const method = opts.method ?? "POST";
-    const headers = new Headers({ cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ") });
+    const headers = new Headers({ cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "), "x-forwarded-for": this.address });
     const origin = opts.origin === undefined ? ORIGIN : opts.origin;
     if (method !== "GET" && origin) headers.set("origin", origin);
     if (body !== undefined) headers.set("content-type", "application/json");

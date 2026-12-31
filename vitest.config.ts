@@ -12,8 +12,9 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     globalSetup: "./tests/helpers/global-setup.ts",
-    // The product's default. Tests that need another environment switch it on themselves, as an operator would.
-    env: { APP_URL: "http://localhost:3000", ENABLED_ENVIRONMENTS: "demo" },
+    // Demo only is the product's default. Tests that need another environment switch it on themselves, as an operator would.
+    // Test files run side by side on one database. Behind a proxy, visitors don't use up each other's request limits.
+    env: { APP_URL: "http://localhost:3000", ENABLED_ENVIRONMENTS: "demo", TRUST_PROXY: "true" },
     testTimeout: 20_000,
     hookTimeout: 60_000,
   },

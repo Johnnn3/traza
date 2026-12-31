@@ -11,7 +11,7 @@ import { pendingOperations } from "@/server/operations";
 import { isConnected } from "@/server/providers";
 import { requireSession } from "@/server/session";
 
-const DESCRIPTION = { demo: "Sample data only", sandbox: "Provider test data", live: "Your real wallet" };
+const DESCRIPTION = { demo: "Sample data only", sandbox: "Vibed's test system", live: "Your real wallet" };
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const session = await requireSession();
@@ -20,9 +20,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const enabled = config().environments;
   const options: EnvironmentOption[] = ENVIRONMENTS.map((value) => {
     if (!enabled.includes(value)) return { value, enabled: false, reason: "Not set up on this server" };
-    if (value === "sandbox" && !isConnected(value).trading && !isConnected(value).cards) return { value, enabled: false, reason: "Not connected to a provider yet" };
-    if (value === "live" && !session.hasVerifiedWallet) return { value, enabled: false, reason: "Sign in with your Solana wallet to open it", href: "/sign-in?wallet=1" };
-    if (value !== "demo" && !session.hasVerifiedWallet) return { value, enabled: false, reason: "Sign in with a Solana wallet to use this" };
+    if (value === "sandbox" && !isConnected(value).cards) return { value, enabled: false, reason: "Not connected to a provider yet" };
+    if (value !== "demo" && !session.hasVerifiedWallet) return { value, enabled: false, reason: "Sign in with your Solana wallet to open it", href: "/sign-in?wallet=1" };
     return { value, enabled: true, reason: DESCRIPTION[value] };
   });
 
@@ -49,7 +48,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <main id="main" className="mx-auto max-w-6xl px-4 pt-7 pb-28 sm:px-8 lg:pb-12">{children}</main>
       </div>
       <BottomNav />
-      <PendingSync pending={pending.count} />
+      <PendingSync pending={pending.count} unpaid={pending.unpaid} />
       {session.environment !== "demo" && <WalletWatcher address={session.address} />}
     </div>
   );

@@ -6,6 +6,7 @@ export const STATUS: Record<string, { label: string; tone: Tone }> = {
   submitted: { label: "Submitted", tone: "warn" },
   finalized: { label: "Finalized", tone: "good" },
   expired: { label: "Quote expired", tone: "note" },
+  awaiting_payment: { label: "Waiting for payment", tone: "warn" },
   reserved: { label: "Starting", tone: "warn" },
   processing: { label: "Processing", tone: "warn" },
   unknown: { label: "Checking outcome", tone: "warn" },

@@ -28,10 +28,11 @@ vi.mock("@/server/providers", async (original) => {
   const cards = {
     id: "test",
     environment: "live",
-    quoteFunding: async (creditMicro: bigint) => ({ creditMicro, feeMicro: 0n, feeDescription: "No fee" }),
+    issues: [],
+    quoteFunding: async (creditMicro: bigint) => ({ creditMicro, feeMicro: 0n, issueFeeMicro: 0n, feeDescription: "No fee" }),
     fund: () => provider.fund(),
     getFundingStatus: async ({ fundingId }: { fundingId: string }) => provider.fundings.get(fundingId) ?? { state: "processing" },
-    getCard: async () => ({ ref: "x", last4: "0000", currency: "USD", status: "active", balanceMicro: 0n }),
+    getCard: async () => ({ ref: "x", last4: "0000", currency: "USD", status: "active", balanceMicro: 0n, balanceAsOf: new Date() }),
   };
   return {
     ...real,

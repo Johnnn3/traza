@@ -211,11 +211,11 @@ describe("live data can't enter demo records, or the reverse", () => {
     const live = await makeWallet("live");
     const [liveCard] = await db().select().from(schema.cards).where(eq(schema.cards.id, live.cardId));
     for (const [card, wrong] of [[demoCard!, "live"], [demoCard!, "sandbox"], [liveCard!, "demo"], [liveCard!, "sandbox"]] as const) {
-      await expect(ingestPaymentEvent(eventFor(card.providerRef, card.provider, wrong))).rejects.toThrow(/couldn't find/);
+      await expect(ingestPaymentEvent(eventFor(card.providerRef!, card.provider, wrong))).rejects.toThrow(/couldn't find/);
       expect(await db().select().from(schema.cardPurchases).where(eq(schema.cardPurchases.walletId, card.walletId))).toEqual([]);
     }
     // The right one still works, and gets evidence that fits.
-    const { entityId } = await ingestPaymentEvent(eventFor(liveCard!.providerRef, liveCard!.provider, "live"));
+    const { entityId } = await ingestPaymentEvent(eventFor(liveCard!.providerRef!, liveCard!.provider, "live"));
     const [row] = await db().select().from(schema.cardPurchases).where(eq(schema.cardPurchases.id, entityId!));
     expect(row).toMatchObject({ environment: "live", evidence: "reported_vibed" });
   });

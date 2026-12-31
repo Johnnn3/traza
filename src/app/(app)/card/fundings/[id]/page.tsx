@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { BackLink } from "@/components/back-link";
-import { SimulateUndo } from "@/components/card/card-actions";
+import { SimulatePaymentButton, SimulateUndo } from "@/components/card/card-actions";
 import { EvidenceBadge, StatusBadge } from "@/components/ui/badge";
 import { Notice, PageHeader, Panel, PanelHeader, Row, Rows } from "@/components/ui/panel";
 import { Reference } from "@/components/ui/refs";
 import { Time } from "@/components/ui/time";
+import { feeParts } from "@/lib/cards";
 import { EVIDENCE } from "@/lib/evidence";
 import { formatUsd, sumBig } from "@/lib/money";
 import { scopeOf } from "@/server/money-trail/ledger";
@@ -19,6 +20,8 @@ export default async function FundingPage({ params }: PageProps<"/card/fundings/
   const { funding: f, slices, reversals } = await loadOr404((await params).id, (id) => getFunding(scopeOf(session), id));
   const unspent = sumBig(slices.filter((s) => s.slice.kind === "principal").map((s) => s.slice.heldMicro));
   const unresolved = sumBig(slices.map((s) => s.slice.unresolvedMicro));
+  const isTest = f.environment === "sandbox";
+  const estimate = feeParts({ ...f, actualFeeMicro: null });
   return (
     <>
       <PageHeader
@@ -26,21 +29,31 @@ export default async function FundingPage({ params }: PageProps<"/card/fundings/
         title={`Card funding of ${formatUsd(f.creditedMicro ?? f.requestedMicro)}`}
         action={<><StatusBadge status={f.status} /><EvidenceBadge status={f.evidence} /></>}
       />
-      {(f.status === "failed" || f.status === "cancelled") && f.failureReason && <Notice tone="bad" className="mb-5">{f.failureReason} Reserved proceeds were released.</Notice>}
+      {(f.status === "failed" || f.status === "cancelled") && f.failureReason && <Notice tone="bad" className="mb-5">{f.failureReason}{!isTest && " Reserved proceeds were released."}</Notice>}
+      {f.status === "awaiting_payment" && (
+        <Notice tone="warn" className="mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <span className="max-w-[70ch]">
+            The card provider is waiting for {formatUsd(f.requestedMicro + f.estimatedFeeMicro)} in USDC{f.paymentExpiresAt && <>, until <Time at={f.paymentExpiresAt} /></>}.
+            {isTest ? " Nobody pays in a test, so have Vibed's test system pretend that the payment arrived." : " Nothing goes on your card until it arrives."}
+          </span>
+          {isTest && <SimulatePaymentButton id={f.id} />}
+        </Notice>
+      )}
       {f.status === "unresolved" && (
         <Notice tone="bad" className="mb-5">
           {f.failureReason} The card provider has this money, and it didn&apos;t reach your card. You can&apos;t use it, and TRAZA can&apos;t say yet whether it will be returned. It isn&apos;t counted as unused proceeds or card credit.
         </Notice>
       )}
-      {f.status === "unknown" && <Notice tone="warn" className="mb-5">The provider hasn&apos;t confirmed the outcome. The proceeds stay reserved until it does.</Notice>}
+      {f.status === "unknown" && <Notice tone="warn" className="mb-5">The provider hasn&apos;t confirmed the outcome.{!isTest && " The proceeds stay reserved until it does."}</Notice>}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
         <Panel>
           <PanelHeader title="Amounts" />
           <Rows className="border-t px-5">
             <Row label="Requested credit">{formatUsd(f.requestedMicro)}</Row>
-            <Row label="Estimated fee">{formatUsd(f.estimatedFeeMicro)}</Row>
+            {estimate.issue > 0n && <Row label="Card issuance fee">{formatUsd(estimate.issue)}</Row>}
+            <Row label={estimate.issue > 0n ? "Loading fee" : "Estimated fee"}>{formatUsd(estimate.load)}</Row>
             <Row label="Confirmed credit" strong>{f.creditedMicro === null ? "Not confirmed" : formatUsd(f.creditedMicro)}</Row>
-            <Row label="Confirmed fee">{f.actualFeeMicro === null ? "Not confirmed" : formatUsd(f.actualFeeMicro)}</Row>
+            <Row label={estimate.issue > 0n ? "Confirmed fees, together" : "Confirmed fee"}>{f.actualFeeMicro === null ? "Not confirmed" : formatUsd(f.actualFeeMicro)}</Row>
             {f.returnedMicro > 0n && <Row label="Returned to wallet">{formatUsd(f.returnedMicro)}</Row>}
             {f.unresolvedAt && <Row label="Received by the provider">{f.receivedMicro === null ? "Amount not reported" : formatUsd(f.receivedMicro)}</Row>}
             {unresolved > 0n && <Row label="Unresolved" strong>{formatUsd(unresolved)}</Row>}
@@ -61,7 +74,7 @@ export default async function FundingPage({ params }: PageProps<"/card/fundings/
                 <li key={slice.id} className="flex items-baseline justify-between gap-4 px-5 py-3 text-sm">
                   <div>
                     <p className="font-medium">{sale ? `Sale of ${sale.tokenSymbol}` : "No recorded sale"}{slice.kind === "fee" && " (fee)"}</p>
-                    <p className="text-[13px] text-ink-3">{sale ? <Time at={sale.soldAt} /> : "USDC already in your wallet"}</p>
+                    <p className="text-[13px] text-ink-3">{sale ? <Time at={sale.soldAt} /> : isTest ? "Test payment, so no USDC moved" : "USDC already in your wallet"}</p>
                   </div>
                   <div className="text-right">
                     <p className="font-semibold">{formatUsd(slice.amountMicro)}</p>

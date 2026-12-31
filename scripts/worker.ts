@@ -32,10 +32,10 @@ if (values.requeue) {
   let failures = 0;
   while (!stopping) {
     try {
-      const { operations: o, wallets: w } = await runBackgroundChecks();
+      const { operations: o, wallets: w, cards: c } = await runBackgroundChecks();
       failures = 0;
-      if (values.once || o.settled + o.retry + o.needs_review + w.checked) {
-        console.log(`${new Date().toISOString()} operations: ${o.settled} settled, ${o.retry} to retry, ${o.needs_review} need review. Wallets: ${w.checked} checked, ${w.notReconciled} not reconciled.`);
+      if (values.once || o.settled + o.retry + o.needs_review + w.checked + c.checked + c.failed) {
+        console.log(`${new Date().toISOString()} operations: ${o.settled} settled, ${o.retry} to retry, ${o.needs_review} need review. Wallets: ${w.checked} checked, ${w.notReconciled} not reconciled. Cards: ${c.checked} checked, ${c.failed} failed.`);
       }
     } catch (error) {
       failures += 1;

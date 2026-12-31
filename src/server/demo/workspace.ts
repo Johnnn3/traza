@@ -33,6 +33,8 @@ export async function provisionDemoWallet(tx: Tx, userId: string) {
     providerRef: `sample-card-${randomUUID()}`,
     last4: "0000",
     currency: "USD",
+    balanceMicro: 0n,
+    balanceAsOf: new Date(),
   });
   return wallet!;
 }

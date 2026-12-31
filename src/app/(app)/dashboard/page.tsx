@@ -5,7 +5,7 @@ import { ActivityList } from "@/components/activity";
 import { LoadHistoryButton } from "@/components/demo-tools";
 import { FlowChart } from "@/components/flow/flow-chart";
 import { JourneyPanel, JourneyStrip } from "@/components/journey";
-import { ConnectionStatus } from "@/components/not-connected";
+import { ConnectionStatus, SandboxIntro } from "@/components/not-connected";
 import { ProceedsBar } from "@/components/proceeds-bar";
 import { Button } from "@/components/ui/button";
 import { PageHeader, Panel, PanelHeader } from "@/components/ui/panel";
@@ -15,6 +15,7 @@ import { currentStep } from "@/lib/journey";
 import { shortAddress } from "@/lib/labels";
 import { formatUsd } from "@/lib/money";
 import { overviewFlow } from "@/lib/trail-flow";
+import { findCard, needsNewCard } from "@/server/cards/service";
 import { config } from "@/server/config";
 import { scopeOf } from "@/server/money-trail/ledger";
 import { getActivity, getSummary, getWalletCheck, listSaleLots, listTrails } from "@/server/money-trail/queries";
@@ -29,6 +30,7 @@ export default async function DashboardPage() {
   const [s, activity, lots, trails] = await Promise.all([getSummary(scope), getActivity(scope, 8), listSaleLots(scope), listTrails(scope, 200)]);
   const check = s.sales.count ? await getWalletCheck(scope, s.sales.unused) : null;
   const { trading, cards } = isConnected(session.environment);
+  const testing = session.environment === "sandbox" && cards;
   const empty = activity.length === 0;
   const step = trading && cards ? currentStep(s) : null;
   const receiptReady = trails.find((t) => t.netAttributedMicro > 0n && t.attribution !== "pending" && !t.receipt);
@@ -59,7 +61,8 @@ export default async function DashboardPage() {
         description={session.environment === "demo" ? "You're using a sample wallet, so nothing here is real money." : `Signed in to ${ENVIRONMENT_LABEL[session.environment]} with wallet ${shortAddress(session.address)}.`}
         action={trading && !step ? <Button asChild><Link href={next.href}>{next.label} <ArrowRight aria-hidden /></Link></Button> : undefined}
       />
-      {!(trading && cards) && <ConnectionStatus environment={ENVIRONMENT_LABEL[session.environment]} trading={trading} cards={cards} demo={config().environments.includes("demo")} />}
+      {testing && <SandboxIntro hasCard={!needsNewCard(await findCard(scope))} />}
+      {!(trading && cards) && !testing && <ConnectionStatus environment={ENVIRONMENT_LABEL[session.environment]} trading={trading} cards={cards} demo={config().environments.includes("demo")} />}
       {step && !empty && <JourneyStrip step={step} receiptHref={receiptReady && `/trail/${receiptReady.id}`} />}
       {step && empty && <JourneyPanel footer={session.environment === "demo" ? <><p>Just looking? Fill this demo with a week of sample activity.</p><LoadHistoryButton /></> : undefined} />}
 

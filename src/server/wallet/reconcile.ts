@@ -8,7 +8,7 @@ import { db, schema, type Executor, type Tx } from "../db";
 import { AppError, notFound } from "../errors";
 import { eligibleSales, withdrawProceeds } from "../money-trail/engine";
 import { withWalletLock, type Scope } from "../money-trail/ledger";
-import { FUNDING_IN_FLIGHT } from "../money-trail/settle";
+import { FUNDING_OPEN } from "../money-trail/settle";
 import { balanceSource } from "../providers";
 import { TRADE_IN_FLIGHT } from "../trading/provider";
 import type { Outflow, WalletReading } from "./source";
@@ -69,7 +69,8 @@ export async function withReconciledWallet<T>(scope: Scope, trigger: CheckTrigge
       return { basis, value: await fn(tx, basis) };
     });
     if (!done) continue;
-    if (done.basis.failures === ALERT_AFTER_FAILURES) {
+    // An environment without a balance source has nothing to repair.
+    if (source && done.basis.failures === ALERT_AFTER_FAILURES) {
       await raiseAlert({
         kind: "wallet_not_reconciled",
         summary: `a wallet's balance couldn't be reconciled ${done.basis.failures} times in a row`,
@@ -148,7 +149,7 @@ async function loadSpending(tx: Tx, scope: Scope, until: Date): Promise<Spending
         and(
           eq(cardFundings.walletId, scope.walletId),
           lte(cardFundings.initiatedAt, until),
-          or(inArray(cardFundings.status, [...FUNDING_IN_FLIGHT]), and(inArray(cardFundings.status, ["confirmed", "failed", "unresolved"]), isNull(walletOutflows.id))),
+          or(inArray(cardFundings.status, [...FUNDING_OPEN]), and(inArray(cardFundings.status, ["confirmed", "failed", "unresolved"]), isNull(walletOutflows.id))),
         ),
       )
       .orderBy(asc(cardFundings.initiatedAt)),

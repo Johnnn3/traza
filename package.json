@@ -19,7 +19,8 @@
     "db:start": "tsx scripts/db-local.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --conditions=react-server --import tsx scripts/migrate.ts",
-    "db:seed": "node --conditions=react-server --import tsx scripts/seed.ts"
+    "db:seed": "node --conditions=react-server --import tsx scripts/seed.ts",
+    "vibed:check": "node --conditions=react-server --import tsx scripts/vibed-check.ts"
   },
   "dependencies": {
     "@solana/wallet-standard-features": "^1.5.0",

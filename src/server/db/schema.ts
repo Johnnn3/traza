@@ -19,6 +19,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { CardKind } from "../../lib/cards";
 import { ATTRIBUTION_STATUSES, BALANCE_CHECK_STATUSES, ENVIRONMENTS, EVIDENCE_STATUSES, SALE_OUTCOMES } from "../../lib/evidence";
 
 /* ---------- column helpers ---------- */
@@ -52,7 +53,8 @@ export const tradeStatusEnum = pgEnum("trade_status", [
   "cancelled",
   "expired",
 ]);
-export const cardStatusEnum = pgEnum("card_status", ["active", "frozen", "closed"]);
+/** "issuing" and "activating" come before a card can be used. "failed" means that it never could be. */
+export const cardStatusEnum = pgEnum("card_status", ["active", "frozen", "closed", "issuing", "activating", "failed"]);
 export const fundingStatusEnum = pgEnum("funding_status", [
   "reserved",
   "processing",
@@ -61,6 +63,7 @@ export const fundingStatusEnum = pgEnum("funding_status", [
   "failed",
   "cancelled",
   "unresolved",
+  "awaiting_payment",
 ]);
 export const purchaseStatusEnum = pgEnum("purchase_status", ["pending", "completed", "declined"]);
 export const allocationKindEnum = pgEnum("allocation_kind", ["principal", "fee"]);
@@ -434,13 +437,19 @@ export const cards = pgTable(
     walletId: uuid("wallet_id").notNull(),
     environment: environmentEnum("environment").notNull(),
     provider: text("provider").notNull(),
-    providerRef: text("provider_ref").notNull(),
-    last4: text("last4").notNull(),
+    /** What kind of card the provider calls it, where it has more than one. */
+    kind: text("kind").$type<CardKind>(),
+    /** Null until the provider has made the card. */
+    providerRef: text("provider_ref"),
+    /** Null until the provider shows it. */
+    last4: text("last4"),
     currency: text("currency").notNull(),
     status: cardStatusEnum("status").notNull().default("active"),
-    /** Balance last reported by the provider. Not derived from the Money Trail. */
-    balanceMicro: micro("balance_micro").notNull().default(sql`0`),
-    balanceAsOf: at("balance_as_of").notNull().defaultNow(),
+    /** Balance last reported by the provider, or null when it has reported none. Not derived from the Money Trail. */
+    balanceMicro: micro("balance_micro"),
+    balanceAsOf: at("balance_as_of"),
+    /** When TRAZA last asked the provider about this card. */
+    checkedAt: at("checked_at"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -449,6 +458,9 @@ export const cards = pgTable(
     unique("cards_provider_ref").on(t.environment, t.provider, t.providerRef),
     check("cards_last4", sql`last4 ~ '^[0-9]{4}$'`),
     check("cards_balance", sql`balance_micro >= 0`),
+    check("cards_kind", sql`kind in ('standard', 'online')`),
+    // Compared as text: a migration can't use enum values it added itself.
+    check("cards_usable", sql`status::text not in ('active', 'frozen') or (provider_ref is not null and last4 is not null)`),
   ],
 );
 
@@ -467,6 +479,8 @@ export const cardFundings = pgTable(
     /** What the user typed: the amount they want on the card. */
     requestedMicro: micro("requested_micro").notNull(),
     estimatedFeeMicro: micro("estimated_fee_micro").notNull(),
+    /** The part of the fee that is the price of a new card. Null when no card was bought. */
+    issueFeeMicro: micro("issue_fee_micro"),
     /** What the provider confirmed. Null until confirmed. */
     creditedMicro: micro("credited_micro"),
     actualFeeMicro: micro("actual_fee_micro"),
@@ -478,6 +492,8 @@ export const cardFundings = pgTable(
     failureReason: text("failure_reason"),
     evidence: evidenceEnum("evidence").notNull().default("pending"),
     initiatedAt: at("initiated_at").notNull(),
+    /** Until when the person can pay the provider. Only for a provider that they pay themselves. */
+    paymentExpiresAt: at("payment_expires_at"),
     confirmedAt: at("confirmed_at"),
     /** When it was found that the provider holds the money. Kept if the card is credited after all. */
     unresolvedAt: at("unresolved_at"),
@@ -511,6 +527,8 @@ export const cardFundings = pgTable(
         and (unresolved_at is null or status::text in ('unresolved','confirmed'))
         and (received_micro is null or (received_micro > 0 and unresolved_at is not null))`,
     ),
+    check("card_fundings_awaiting_payment", sql`status::text <> 'awaiting_payment' or (provider_ref is not null and payment_expires_at is not null)`),
+    check("card_fundings_issue_fee", sql`issue_fee_micro > 0 and issue_fee_micro <= estimated_fee_micro`),
     evidenceMatches("card_fundings"),
   ],
 );

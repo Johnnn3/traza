@@ -105,6 +105,7 @@ The card credit is covered first, then the fee. Any shortfall becomes a slice ma
 
 | Provider's answer | What happens |
 | --- | --- |
+| Nobody has paid yet | Everything stays reserved until the payment is made or expires |
 | Confirmed | Slices are committed up to the confirmed credit and fee. Any excess is released |
 | Definitely failed, and the provider never received the money or has sent it back | Everything reserved is released |
 | Failed or underpaid, and the provider has the money | What it received becomes unresolved. The rest is released |
@@ -112,6 +113,8 @@ The card credit is covered first, then the fee. Any shortfall becomes a slice ma
 | Never received, after 2 minutes | Treated as failed |
 
 If more is credited than was reserved, the extra has no recorded sale.
+
+A first load can include the price of the card. It is part of the fee, but it is stored and shown on its own.
 
 ### Money the provider holds
 

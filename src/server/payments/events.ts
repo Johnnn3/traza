@@ -1,4 +1,4 @@
-import { and, eq, type SQL } from "drizzle-orm";
+import { and, eq, inArray, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { ENVIRONMENTS, type Environment, type EvidenceStatus } from "@/lib/evidence";
 import { raiseAlert } from "../alerts";
@@ -130,6 +130,32 @@ export async function ingestPaymentEvent(input: PaymentEvent, outer?: Tx): Promi
     });
   }
   return result;
+}
+
+/**
+ * Keeps something a provider reported that TRAZA can't apply, such as a refund
+ * that doesn't name its purchase. Nothing is attributed to it. Repeating it
+ * changes nothing. The payload holds TRAZA's own fields, never the provider's
+ * raw answer.
+ */
+export async function keepUnapplied(
+  scope: Scope,
+  e: { provider: string; eventId: string; type: string; payload: Record<string, string | null>; reason: string },
+) {
+  const { reason, ...event } = e;
+  await db()
+    .insert(providerEvents)
+    .values({ ...event, ...scope, status: "ignored", ignoredReason: reason, processedAt: new Date() })
+    .onConflictDoNothing();
+}
+
+/** Which of these events are on record already, applied or not. */
+export async function knownEvents(environment: Environment, provider: string, eventIds: string[]) {
+  const rows = await db()
+    .select({ id: providerEvents.eventId })
+    .from(providerEvents)
+    .where(and(eq(providerEvents.environment, environment), eq(providerEvents.provider, provider), inArray(providerEvents.eventId, eventIds)));
+  return new Set(rows.map((r) => r.id));
 }
 
 type Applied = { entityId: string; conflict?: string };

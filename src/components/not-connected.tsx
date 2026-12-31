@@ -1,4 +1,4 @@
-import { Unplug } from "lucide-react";
+import { ArrowRight, Unplug } from "lucide-react";
 import Link from "next/link";
 import { SwitchToDemoButton } from "./demo-tools";
 import { Button } from "./ui/button";
@@ -16,6 +16,19 @@ export function NotConnected({ what, demo }: { what: string; demo: boolean }) {
         TRAZA isn&apos;t connected to a provider for this yet, so nothing here can move real money.
         {demo && " The demo shows how it works with sample data, and you can switch back at any time."}
       </EmptyState>
+    </Panel>
+  );
+}
+
+/** What the Sandbox is for, since only the card can be tested in it. */
+export function SandboxIntro({ hasCard }: { hasCard: boolean }) {
+  return (
+    <Panel className="mb-5">
+      <PanelHeader
+        title="Here you can test the card"
+        description="Vibed's test system plays the card provider, so no card is real and no USDC leaves your wallet. It has no test version of token sales. That's why purchases here aren't attributed to a sale."
+        action={<Button asChild><Link href={hasCard ? "/card" : "/card/fund"}>{hasCard ? "Go to My Card" : "Get a test card"} <ArrowRight aria-hidden /></Link></Button>}
+      />
     </Panel>
   );
 }
