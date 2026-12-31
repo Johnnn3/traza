@@ -42,6 +42,7 @@ Refusals are written to the audit log. If the provider built the wrong transacti
 What this doesn't cover:
 
 - **The simulation shows what would happen now.** Between signing and landing, only the swap program enforces the minimum.
+- **Sales of SOL that aren't sales.** Buying SOL and selling it in the same transaction can pass as a sale of SOL. The minimum USDC still has to be met. See the [proposed fix](0X_VERIFICATION_PROPOSAL.md#a-gap-to-close-first).
 - **Purchases.** There are no checks for them, so TRAZA refuses to offer one for signing.
 - **Wallets that add their own checks**, as Phantom can. The message is no longer the prepared one, so TRAZA refuses it and says why.
 

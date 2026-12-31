@@ -138,8 +138,8 @@ The webhook route has to read the raw body, check the signature in constant time
 
 Nothing here has been changed. The first three touch the accounting and verification rules that Phase 1 protects.
 
-1. **Recognise 0x as an exchange.** Vibed's website names 0x as the router for its own swaps and terminal. The API's documentation doesn't name one. TRAZA verifies only sales through programs in `src/server/solana/programs.ts`, and 0x isn't one. On 18 real USDC sales through 0x, today's rules verify 3. With 0x added, and no other change, they would verify 11: all 6 token sales and 5 of the 12 native SOL sales. That is a small sample. **Until 0x is added, TRAZA would refuse most of them before asking the wallet to sign.**
-2. **Who holds the money when a card load fails**, and how it gets back to the user.
+1. **Recognise 0x as an exchange.** Vibed's website names 0x as the router for its own swaps and terminal. The API's documentation doesn't name one. TRAZA verifies only sales through programs in `src/server/solana/programs.ts`, and 0x isn't one. Of 24 real USDC sales through 0x, today's rules verify 1. With 0x added they would verify all 24. **Until 0x is added, TRAZA would refuse most of them before asking the wallet to sign.** See the [proposal](0X_VERIFICATION_PROPOSAL.md).
+2. **Who holds the money when a card load fails**, and how it gets back to the user. See the [accounting proposal](CARDS_SANDBOX_PLAN.md#accounting-proposal).
 3. **Bank fees.** For Vibed's own cards, the fee page lists small amounts the bank takes from the card balance, such as $0.30 on a purchase under $50 and $0.10 for a declined payment. TRAZA's ledger has no entry for them. If they apply to API cards too, its card balance would drift from Vibed's.
 4. **Who pays for the card.** $20.10 before the first dollar is spent.
 5. **Buying tokens on Live.** TRAZA has no checks for a purchase, so it refuses to offer one for signing.

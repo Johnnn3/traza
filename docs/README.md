@@ -10,6 +10,8 @@ Phase 1 runs end to end in a **Demo** environment with sample data, and only Dem
 | [MONEY_TRAIL.md](MONEY_TRAIL.md) | Accounting rules and assumptions |
 | [INTEGRATION_READINESS.md](INTEGRATION_READINESS.md) | What is ready for an integration, and what remains |
 | [VIBED_INTEGRATION.md](VIBED_INTEGRATION.md) | How Vibed's documented APIs fit, and open questions |
+| [CARDS_SANDBOX_PLAN.md](CARDS_SANDBOX_PLAN.md) | What the Cards sandbox integration needs. Not built |
+| [0X_VERIFICATION_PROPOSAL.md](0X_VERIFICATION_PROPOSAL.md) | Proposal for verifying 0x sales. Not built |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Hosting, Solana RPC, the worker and monitoring |
 | [WALLET_TESTING.md](WALLET_TESTING.md) | Results with real wallets, and what is untested |
 | [SECURITY.md](SECURITY.md) | Security model and remaining limitations |
