@@ -57,6 +57,8 @@ A provider's word isn't enough in Live. TRAZA reads the finalized transaction fr
 
 To be verified, a transaction must have succeeded and be finalized. The wallet must have signed it. It must contain a swap instruction from the list below, and the transfers inside that instruction must take the token from the wallet's own accounts and bring USDC back to them. What the wallet's balances show must match those transfers. Any other USDC movement in the transaction is refused, not netted off. Proceeds are the wallet's net USDC change.
 
+For a sale of SOL, the SOL in the wallet and in its own token accounts must also have fallen by at least the amount sold. SOL that was bought or received in the same transaction and passed on is `rejected`.
+
 | Exchange | Covered |
 | --- | --- |
 | Jupiter | Aggregator v6 routes. The two exact-output routes added with `route_v2` aren't covered |
@@ -66,7 +68,7 @@ To be verified, a transaction must have succeeded and be finalized. The wallet m
 
 The exact programs and instructions are in `src/server/solana/programs.ts`. **Any other venue can't be verified**, so a real sale there is recorded without attribution.
 
-Multi-hop routes, wrapped SOL, Token-2022, and accounts created or closed in the transaction are handled. So are all three transaction formats: legacy, version 0 with address lookup tables, and version 1. A newer format is reported as `incomplete`, never guessed at. The rules were tried on 158 real mainnet transactions, and the tests use fixtures derived from real ones with their addresses replaced.
+Multi-hop routes, wrapped SOL, Token-2022, and accounts created or closed in the transaction are handled. So are all three transaction formats: legacy, version 0 with address lookup tables, and version 1. A newer format is reported as `incomplete`, never guessed at. The rules were tried on 436 real mainnet transactions, and the tests use fixtures derived from real ones with their addresses replaced.
 
 ## Wallet balance checks
 

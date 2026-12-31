@@ -33,6 +33,9 @@ export const parsedTransaction = z.object({
       // Null means success, so a missing value must not be read as one.
       err: z.unknown().refine((v) => v !== undefined),
       innerInstructions: z.array(z.object({ index: z.number().int().nonnegative(), instructions: z.array(instruction) })).nullish(),
+      // Lamports, one for each of `accountKeys`.
+      preBalances: z.array(z.number()).nullish(),
+      postBalances: z.array(z.number()).nullish(),
       preTokenBalances: z.array(tokenBalance).nullish(),
       postTokenBalances: z.array(tokenBalance).nullish(),
     })
@@ -74,6 +77,27 @@ export function ownerChange(tx: ParsedTransaction, owner: string, mint: string):
     if (a.owner === owner || a.ownerAfter === owner) accounts.push(pubkey);
   }
   return { delta, accounts };
+}
+
+/**
+ * How much less SOL `owner` holds afterwards, in lamports. Counts its own
+ * balance and its token accounts', so wrapping SOL or paying the deposit for an
+ * account of its own changes nothing. Null when the RPC data can't show it.
+ */
+export function solGivenUp(tx: ParsedTransaction, owner: string): bigint | null {
+  const { accountKeys } = tx.transaction.message;
+  const { preBalances: pre, postBalances: post } = tx.meta ?? {};
+  const tokens = tokenAccounts(tx);
+  if (!tokens || pre?.length !== accountKeys.length || post?.length !== accountKeys.length) return null;
+  let given = 0n;
+  for (const [n, { pubkey }] of accountKeys.entries()) {
+    const account = tokens.get(pubkey);
+    if (![pubkey, account?.owner, account?.ownerAfter].includes(owner)) continue;
+    const [before, after] = [pre[n]!, post[n]!];
+    if (!Number.isSafeInteger(before) || !Number.isSafeInteger(after)) return null;
+    given += BigInt(before) - BigInt(after);
+  }
+  return given;
 }
 
 const info = <T extends z.ZodRawShape>(shape: T) => z.object(shape);

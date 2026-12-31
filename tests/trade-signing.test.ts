@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import bs58 from "bs58";
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { Session } from "@/server/auth/service";
 import { closeDb, db, schema } from "@/server/db";
@@ -135,12 +135,8 @@ const outcome = (transaction: string, { sold = ORDERED, received = RECEIVED, pai
 
 async function quoted(over: Partial<typeof schema.trades.$inferInsert> = {}) {
   const trade = await makeTrade(w, RECEIVED, new Date(), {
-    status: "quoted", evidence: "pending", actualUsdcMicro: null, finalizedAt: null, tokenAmount: ORDERED, minUsdcMicro: MINIMUM, quoteExpiresAt: new Date(Date.now() + 60_000), ...over,
+    mint: a.mint, status: "quoted", evidence: "pending", actualUsdcMicro: null, finalizedAt: null, tokenAmount: ORDERED, minUsdcMicro: MINIMUM, quoteExpiresAt: new Date(Date.now() + 60_000), ...over,
   });
-  // A token has one record, whichever trade or test needed it first.
-  const [known] = await db().select().from(schema.tokens).where(and(eq(schema.tokens.environment, "live"), eq(schema.tokens.mint, a.mint)));
-  if (known) await db().update(schema.trades).set({ tokenId: known.id }).where(eq(schema.trades.id, trade.id));
-  else await db().update(schema.tokens).set({ mint: a.mint }).where(eq(schema.tokens.id, trade.tokenId));
   return trade.id;
 }
 const stored = async (id: string) => (await db().select().from(schema.trades).where(eq(schema.trades.id, id)))[0]!;
@@ -274,6 +270,11 @@ describe("before a wallet is asked to sign", () => {
     }
     await expect(tryWith(wrap(ORDERED), ORDERED + 20_000_001n)).rejects.toMatchObject({ code: "provider_rejected" });
     expect((await lastAudit(id))!.detail).toMatchObject({ reason: "costs_too_much_sol" });
+    // The swap still takes the SOL that was ordered, but the wallet gets SOL back on the way, so it isn't a sale.
+    for (const lamports of [5_000n, ORDERED - 1n]) {
+      await expect(tryWith(wrap(ORDERED), lamports)).rejects.toMatchObject({ code: "provider_rejected" });
+      expect((await lastAudit(id))!.detail).toMatchObject({ reason: "token_not_sold" });
+    }
   });
 
   it("refuses what isn't a transaction, a sale without a minimum, and any purchase", async () => {

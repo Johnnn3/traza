@@ -1,13 +1,13 @@
 # Proposal: recognising 0x in the sale check
 
-For review. **Nothing here is built, and 0x is still not a supported venue.** Evidence was read from Solana mainnet on 31 December 2026.
+**Decided on 31 December 2026: 0x isn't being added for now, and stays unsupported.** The weakness this review found in the rule for SOL is fixed. The rest is kept for a later decision. Evidence was read from Solana mainnet on the same day.
 
 ## Summary
 
 - We looked at 160 real 0x transactions. In 44 the signer ended with more USDC. **24 were real sales and 20 weren't sales at all**, mostly bots trading USDC → token → USDC.
 - With 0x recognised, and no other change, TRAZA's rules accept all 24 sales and refuse all 20 others.
-- Today they accept 1 of the 24, and **wrongly accept 3 of the 20**. That is a weakness in the current rules, whatever we decide about 0x. See [A gap to close first](#a-gap-to-close-first).
-- We recommend closing that gap, then adding 0x under the limits below, once 0x or Vibed confirms the instruction format.
+- Without 0x they accept 1 of the 24. When we looked, they also **wrongly accepted 3 of the 20**. See [The SOL gap, now closed](#the-sol-gap-now-closed).
+- If 0x is added, we recommend the limits below, once 0x or Vibed confirms the instruction format.
 
 This corrects an earlier figure. We had said that 11 of 18 real 0x sales would verify. Seven of those 18 weren't sales, so the right figure for that sample is 11 of 11.
 
@@ -56,15 +56,15 @@ USDC never arrived from a direct 0x transfer. It always came from an exchange th
 | Sale | Recommendation | Evidence |
 | --- | --- | --- |
 | One token for USDC | Accept | 14 of 14 |
-| Native SOL for USDC | Accept, after closing the gap below | 10 of 10 |
+| Native SOL for USDC | Accept | 10 of 10 |
 | Token-2022 tokens | **Not yet** | None in the sample |
 | Any purchase, or a swap that doesn't end in USDC | No | Outside the rules |
 | Two 0x instructions, or 0x called by another program | No | Never seen in a sale |
 | Instructions that start with `00` | No | Never seen in a sale |
 
-## A gap to close first
+## The SOL gap, now closed
 
-For a sale of SOL, today's rules don't check that the user ended up with less SOL. Three bots bought SOL through 0x, which TRAZA ignores, and sold it at once through Raydium, which it recognises. TRAZA would call each one a sale of SOL.
+For a sale of SOL, the rules didn't check that the user ended up with less SOL. Three transactions bought SOL through 0x, which TRAZA ignores, and sold it at once through Raydium, which it recognises. TRAZA would have called each one a sale of SOL.
 
 | Transaction | SOL "sold" | SOL really given up | USDC counted |
 | --- | --- | --- | --- |
@@ -74,16 +74,17 @@ For a sale of SOL, today's rules don't check that the user ended up with less SO
 
 The USDC was right, so no money would be invented. The claim that it came from selling SOL is false.
 
-**Can it happen today? Not in practice.** Live trading is off, only transactions TRAZA prepared are checked, and the order's minimum USDC would have to be met before signing.
+It never happened in TRAZA, because live trading is off.
 
-**Proposed fix:** the wallet's SOL and wrapped SOL together must fall by at least the amount sold. In a trial outside the project, this refused all three and accepted all 10 real SOL sales. It makes the rule stricter and changes no stored record. It does touch protected verification logic, so it needs your approval.
+**The fix:** the wallet's SOL and wrapped SOL together must fall by at least the amount sold. Over 436 real transactions it changed four answers. All four were SOL bought and sold at once: these three, and one through Jupiter. The other 23 verified sales, 15 of them of SOL, were accepted as before. The new tests use real transactions of both kinds.
+
+**A smaller gap remains for other tokens.** See [Security](SECURITY.md#transactions-a-wallet-signs).
 
 ## Proposed change
 
-1. Close the gap above.
-2. Add 0x to `src/server/solana/programs.ts`, for first byte `01` only.
-3. For 0x alone, also require exactly one 0x instruction, called directly by the transaction, and USDC that comes from an exchange 0x called.
-4. Alert operators when the program's code changes, so that the samples can be checked again.
+1. Add 0x to `src/server/solana/programs.ts`, for first byte `01` only.
+2. For 0x alone, also require exactly one 0x instruction, called directly by the transaction, and USDC that comes from an exchange 0x called.
+3. Alert operators when the program's code changes, so that the samples can be checked again.
 
 Rules for other venues, the FIFO engine and stored records stay as they are.
 
@@ -132,6 +133,5 @@ Because the minimum in `01` instructions can't be read, TRAZA can't confirm whic
 
 ## Decisions needed
 
-1. Close the SOL gap now, separately from 0x?
-2. Add 0x under the limits above?
-3. Do you accept that 0x hasn't published its instruction format? TRAZA's own rule is to add a venue only from its published program address and instruction names. We suggest asking Vibed or 0x to confirm the format first.
+1. Add 0x under the limits above? Not for now.
+2. Do you accept that 0x hasn't published its instruction format? TRAZA's own rule is to add a venue only from its published program address and instruction names. We suggest asking Vibed or 0x to confirm the format first.

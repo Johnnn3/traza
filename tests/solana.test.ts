@@ -26,6 +26,8 @@ describe("genuine sales", () => {
     ["jupiter-shared-accounts", 979_245_347n, 4_363_726n, ["Jupiter"]],
     ["jupiter-multi-hop", 370_633_731_053n, 53_593_460n, ["Jupiter"]],
     ["native-sol", 1_337_526n, 81_542n, ["Jupiter"]],
+    ["native-sol-partly-paid-on", 400_043_474n, 153_468n, ["Jupiter"]],
+    ["clmm-wrapped-sol", 10_531_628_010n, 657_832_624n, ["Raydium CLMM"]],
   ])("verifies %s", (name, tokenAmount, netUsdcMicro, venues) => {
     const f = fixture(name);
     const sale = check(f);
@@ -130,6 +132,118 @@ describe("transactions that aren't the sale they look like", () => {
     expect(check(f, { orderedAmount: 5_388_069_084n })).toEqual({ outcome: "ambiguous", reason: "more_than_ordered" });
     expect(check(f, { notBefore: new Date(f.result.blockTime! * 1000 + 1) })).toEqual({ outcome: "rejected", reason: "before_order" });
     expect(check(f, { mint: newAddress() })).toEqual({ outcome: "rejected", reason: "token_not_sold" });
+  });
+});
+
+describe("SOL bought and sold in the same transaction", () => {
+  const NOT_SOLD = { outcome: "rejected", reason: "token_not_sold" };
+  /** Changes how much SOL an account ends up with. */
+  const adjust = (f: Fixture, account: string, lamports: bigint) => {
+    f.result.meta!.postBalances![f.result.transaction.message.accountKeys.findIndex((k) => k.pubkey === account)]! += Number(lamports);
+  };
+  /** Pays wrapped SOL into the wallet's own account from outside the swap, as an exchange TRAZA doesn't recognise would. */
+  const buy = (f: Fixture, amount: bigint) => {
+    const held = balance(f, "postTokenBalances", WRAPPED_SOL_MINT);
+    const account = keyOf(f, held.accountIndex);
+    f.result.transaction.message.instructions.unshift(transferOf({ source: newAddress(), destination: account, authority: newAddress(), amount, mint: WRAPPED_SOL_MINT }));
+    for (const g of f.result.meta!.innerInstructions!) g.index++;
+    add(held, amount);
+    adjust(f, account, amount);
+  };
+
+  const real: [string, bigint, string][] = [
+    ["sol-round-trip", 370_818_922n, "Raydium CLMM"],
+    ["sol-round-trip-with-change", 568_676_586n, "Raydium CLMM"],
+    ["sol-round-trip-jupiter", 236_175n, "Jupiter"],
+  ];
+  it.each(real)("isn't a sale: %s, taken from mainnet", (name, passedOn, venue) => {
+    expect(check(fixture(name))).toEqual(NOT_SOLD);
+    // Only this rule stands in the way. Had the wallet itself given up that SOL, the same swap would be a sale.
+    const given = fixture(name);
+    adjust(given, given.wallet, -passedOn);
+    expect(check(given)).toMatchObject({ outcome: "verified", tokenAmount: passedOn, venues: [venue] });
+  });
+
+  /** Real sales, with the SOL that was sold and what the wallet paid in fees on top. */
+  const sales: [string, bigint, bigint][] = [["orca-direct", 9_782_702_233n, 119_221n], ["clmm-wrapped-sol", 10_531_628_010n, 15_000n], ["native-sol", 1_337_526n, 0n], ["native-sol-partly-paid-on", 400_043_474n, 0n]];
+  it.each(sales)("isn't a sale when all, half or a little of the SOL in %s came from elsewhere", (name, sold, fees) => {
+    // SOL can reach a wallet without any instruction that says so. The balances still show it.
+    const received = (lamports: bigint) => {
+      const f = fixture(name);
+      adjust(f, f.wallet, lamports);
+      return check(f);
+    };
+    for (const lamports of [sold + fees, sold, sold / 2n + fees, fees + 1n]) expect(received(lamports)).toEqual(NOT_SOLD);
+    // Exactly as much given up as sold is still a sale.
+    expect(received(fees)).toMatchObject({ outcome: "verified", tokenAmount: sold });
+  });
+  it.each(["orca-direct", "clmm-wrapped-sol"])("isn't a sale when the SOL in %s was bought as wrapped SOL, before or after the swap", (name) => {
+    const { tokenAmount } = check(fixture(name)) as { tokenAmount: bigint };
+    for (const bought of [tokenAmount * 2n, tokenAmount, tokenAmount / 10n]) {
+      const f = fixture(name);
+      buy(f, bought);
+      expect(check(f)).toEqual(NOT_SOLD);
+      f.result.transaction.message.instructions.push(f.result.transaction.message.instructions.shift()!);
+      for (const g of f.result.meta!.innerInstructions!) g.index--;
+      expect(check(f)).toEqual(NOT_SOLD);
+    }
+  });
+  it("doesn't count SOL the wallet only moved to an account of its own, or SOL someone else gave up", () => {
+    const f = fixture("clmm-wrapped-sol");
+    const wrapped = balance(f, "postTokenBalances", WRAPPED_SOL_MINT);
+    // The wallet wraps as much SOL as it sells: it still holds it, so the real sale stays one.
+    const { tokenAmount } = check(f) as { tokenAmount: bigint };
+    adjust(f, f.wallet, -tokenAmount);
+    adjust(f, keyOf(f, wrapped.accountIndex), tokenAmount);
+    add(wrapped, tokenAmount);
+    expect(check(f)).toMatchObject({ outcome: "verified", tokenAmount });
+    // And it doesn't make up for SOL that was bought.
+    buy(f, tokenAmount);
+    expect(check(f)).toEqual(NOT_SOLD);
+    adjust(f, f.result.transaction.message.accountKeys.find((k) => k.pubkey !== f.wallet)!.pubkey, -tokenAmount);
+    expect(check(f)).toEqual(NOT_SOLD);
+  });
+
+  it("doesn't count SOL left in an account the wallet opened along the way", () => {
+    const f = fixture("native-sol");
+    const { preBalances, postBalances, postTokenBalances } = f.result.meta!;
+    // The wallet's own SOL went into the new account. What was sold came from somewhere else.
+    const accountIndex = f.result.transaction.message.accountKeys.push({ pubkey: newAddress(), signer: false }) - 1;
+    preBalances!.push(0);
+    postBalances!.push(1_337_526);
+    postTokenBalances!.push({ accountIndex, mint: WRAPPED_SOL_MINT, owner: f.wallet, uiTokenAmount: { amount: "1337526" } });
+    expect(check(f)).toEqual(NOT_SOLD);
+  });
+  it("doesn't mistake a wrapped account that is closed after a real sale for SOL given up or received", () => {
+    const f = fixture("clmm-wrapped-sol");
+    const { accountIndex } = balance(f, "postTokenBalances", WRAPPED_SOL_MINT);
+    const { postBalances, postTokenBalances } = f.result.meta!;
+    adjust(f, f.wallet, BigInt(postBalances![accountIndex]!));
+    postBalances![accountIndex] = 0;
+    f.result.meta!.postTokenBalances = postTokenBalances!.filter((b) => b.accountIndex !== accountIndex);
+    expect(check(f)).toMatchObject({ outcome: "verified", tokenAmount: 10_531_628_010n });
+  });
+
+  it("can't be ruled out without the SOL balances, so nothing is concluded", () => {
+    const MISSING = { outcome: "incomplete", reason: "missing_data" };
+    for (const side of ["preBalances", "postBalances"] as const) {
+      const recorded = fixture("native-sol").result.meta![side]!;
+      for (const value of [undefined, null, [], recorded.slice(1), recorded.map(() => 0.5), recorded.map(() => 2 ** 53)]) {
+        const f = fixture("native-sol");
+        f.result.meta![side] = value;
+        expect(check(f), `${side}: ${value?.length} of ${value?.[0]}`).toEqual(MISSING);
+      }
+    }
+    // The balance of an account that isn't the wallet's can be too large for a number to hold exactly. It isn't needed.
+    const f = fixture("native-sol");
+    f.result.meta!.preBalances![f.result.transaction.message.accountKeys.findIndex((k) => !k.signer)] = 2 ** 60;
+    expect(check(f).outcome).toBe("verified");
+  });
+  it("is no concern for other tokens, which are judged as before", () => {
+    const f = fixture("clmm-single-hop");
+    delete f.result.meta!.preBalances;
+    delete f.result.meta!.postBalances;
+    expect(check(f)).toEqual(check(fixture("clmm-single-hop")));
   });
 });
 

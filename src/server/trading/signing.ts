@@ -138,7 +138,7 @@ async function checkOutcome(tx: WireTransaction, transaction: string, order: Tra
         instructions: tx.instructions.map((i) => ({ programId: i.programId, data: bs58.encode(i.data) })),
       },
     },
-    meta: { err, ...meta },
+    meta: { err, preBalances, postBalances, ...meta },
   };
   const { walletAddress: wallet, mint } = order;
   const sale = evaluateSale(asTransaction, { signature, wallet, mint, orderedAmount: order.tokenAmount, notBefore: new Date(0) });

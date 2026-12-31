@@ -5,7 +5,7 @@ import { schema, type Tx } from "../db";
 import type { Scope } from "../money-trail/ledger";
 import { swapVenue, USDC_MINT, WRAPPED_SOL_MINT } from "../solana/programs";
 import { assertMainnet, getTransaction, RpcError } from "../solana/rpc";
-import { ownerChange, parsedTransaction, tokenAccounts, tokenEffect, type Instruction, type ParsedTransaction, type TokenEffect } from "../solana/transaction";
+import { ownerChange, parsedTransaction, solGivenUp, tokenAccounts, tokenEffect, type Instruction, type ParsedTransaction, type TokenEffect } from "../solana/transaction";
 
 const { saleVerifications } = schema;
 
@@ -86,7 +86,7 @@ export function evaluateSale(raw: unknown, expected: ExpectedSale): SaleVerifica
   if (!accounts || !read) return no("incomplete", "missing_data");
   const usdc = ownerChange(tx, wallet, USDC_MINT)!;
   if (usdc.delta <= 0n) return no("rejected", "no_usdc_received");
-  // Native SOL is wrapped inside the transaction, so its balances can't rule a sale out.
+  // Native SOL is wrapped inside the transaction, so its token balances can't rule a sale out. See below.
   if (mint !== WRAPPED_SOL_MINT && ownerChange(tx, wallet, mint)!.delta >= 0n) return no("rejected", "token_not_sold");
   if (!read.venues.length) return no("ambiguous", "no_recognised_swap");
   // Selling A for SOL and that SOL for USDC is a sale of A, so it can't also pass as a sale of SOL.
@@ -141,6 +141,12 @@ export function evaluateSale(raw: unknown, expected: ExpectedSale): SaleVerifica
   if (tokenAmount <= 0n || usdcReceived <= 0n) return no("ambiguous", "swap_does_not_match");
   // A route may pass through other tokens, but it can't spend or leave behind anything of its own.
   for (const [m, t] of swapped) if (m !== mint && m !== USDC_MINT && (t.out === 0n || t.out > t.in)) return no("ambiguous", "other_tokens_moved");
+  if (mint === WRAPPED_SOL_MINT) {
+    // SOL bought or received in the same transaction and passed on wasn't the wallet's to sell.
+    const givenUp = solGivenUp(tx, wallet);
+    if (givenUp === null) return no("incomplete", "missing_data");
+    if (givenUp < tokenAmount) return no("rejected", "token_not_sold");
+  }
   if (tokenAmount > expected.orderedAmount) return no("ambiguous", "more_than_ordered");
   const netUsdcMicro = usdcReceived - usdcPaidOutside;
   if (netUsdcMicro <= 0n) return no("rejected", "no_usdc_received");

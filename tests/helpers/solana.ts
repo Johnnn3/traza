@@ -20,6 +20,8 @@ export type RawTransaction = {
   meta: {
     err?: unknown;
     innerInstructions?: { index: number; instructions: RawInstruction[] }[] | null;
+    preBalances?: number[] | null;
+    postBalances?: number[] | null;
     preTokenBalances?: RawBalance[];
     postTokenBalances?: RawBalance[];
   } | null;

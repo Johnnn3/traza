@@ -61,7 +61,7 @@ export const SALE_REASON = {
   wallet_did_not_sign: "Your wallet didn't sign this transaction.",
   before_order: "This transaction is older than the order it was reported for.",
   no_usdc_received: "Your wallet didn't end up with more USDC.",
-  token_not_sold: "Your wallet didn't end up with less of the token.",
+  token_not_sold: "Your wallet didn't end up with less of the token, or not by as much as was sold.",
   // Something moved, but not in a way that establishes a sale.
   no_recognised_swap: "The transaction has no swap that TRAZA recognises, so the two movements may be unrelated.",
   swap_does_not_match: "The transaction contains a swap, but not one of this token for USDC by your wallet.",

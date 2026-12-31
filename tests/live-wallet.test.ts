@@ -9,6 +9,7 @@ import { closeDb, db, schema } from "@/server/db";
 import { recordSaleProceeds, reverseFunding } from "@/server/money-trail/engine";
 import { reconcile } from "@/server/money-trail/ledger";
 import { getSummary, getWalletCheck } from "@/server/money-trail/queries";
+import { WRAPPED_SOL_MINT } from "@/server/solana/programs";
 import { syncTrade } from "@/server/trading/service";
 import { recordVerification } from "@/server/verification/solana";
 import { ALERT_AFTER_FAILURES, reconcileWallet } from "@/server/wallet/reconcile";
@@ -62,12 +63,12 @@ const audits = async (action: string) => (await db().select().from(schema.auditL
 describe("a live sale", () => {
   /** An order for the sale in a fixture, made by this wallet just before the transaction. */
   async function order(f: Fixture, over: Partial<typeof schema.trades.$inferInsert> = {}) {
-    const mint = newAddress();
+    // SOL is recognised by its mint. Any other token gets a mint of its own, so tests don't share a record.
+    const mint = f.mint === WRAPPED_SOL_MINT ? f.mint : newAddress();
     const sale: Fixture = JSON.parse(JSON.stringify(f).replaceAll(f.wallet, w.address).replaceAll(f.mint ?? "-", mint));
     const signature = newSignature();
     sale.result.transaction.signatures[0] = signature;
-    const trade = await makeTrade(w, 1n, new Date(), { status: "submitted", evidence: "pending", actualUsdcMicro: null, finalizedAt: null, tokenAmount: 10n ** 18n, signature, ...over });
-    await db().update(schema.tokens).set({ mint }).where(eq(schema.tokens.id, trade.tokenId));
+    const trade = await makeTrade(w, 1n, new Date(), { mint, status: "submitted", evidence: "pending", actualUsdcMicro: null, finalizedAt: null, tokenAmount: 10n ** 18n, signature, ...over });
     const says = (state: object) => provider.trades.set(trade.id, { signature, ...state } as TradeState);
     says({ state: "finalized", at: new Date(), netUsdcMicro: 999_000_000n, tokenAmount: 5n });
     return { trade, sale, signature, says, sync: () => syncTrade(w.scope, trade.id) };
@@ -103,6 +104,24 @@ describe("a live sale", () => {
     chain.open(w.address, usd(5000));
     const review = await quoteFunding(session(), usd(100));
     expect(review).toMatchObject({ attributedMicro: 0n, balance: { status: "reconciled" } });
+  });
+  it.each(["sol-round-trip", "sol-round-trip-with-change", "sol-round-trip-jupiter"])("never turns SOL that was bought and sold in one transaction into proceeds that can fund a card (%s)", async (name) => {
+    const o = await order(fixture(name));
+    chain.add(o.sale.result, []);
+    expect(await o.sync()).toMatchObject({ status: "finalized", evidence: "unable_to_verify" });
+    expect(await verifications(o.trade.id)).toMatchObject([{ outcome: "rejected", reason: "token_not_sold", netUsdcMicro: null, tokenAmount: null }]);
+    expect((await getSummary(w.scope)).sales).toMatchObject({ unused: 0n, unverified: 999_000_000n });
+    // The wallet can hold plenty of USDC. Still none of a card load is put down to this "sale".
+    chain.open(w.address, usd(5000));
+    expect(await quoteFunding(session(), usd(100))).toMatchObject({ attributedMicro: 0n, balance: { status: "reconciled" } });
+    const funding = await startFunding(session(), { amountMicro: usd(100), expectedFeeMicro: 0n, idempotencyKey: randomUUID() });
+    expect((await slices(funding.id)).map((s) => s.saleProceedsId)).toEqual([null]);
+  });
+  it.each([["clmm-wrapped-sol", 657_832_624n], ["native-sol", 81_542n]])("still counts a genuine sale of SOL (%s)", async (name, netUsdcMicro) => {
+    const o = await order(fixture(name));
+    chain.add(o.sale.result, []);
+    expect(await o.sync()).toMatchObject({ status: "finalized", evidence: "verified_solana", actualUsdcMicro: netUsdcMicro });
+    expect(await proceeds(o.trade.id)).toMatchObject({ evidence: "verified_solana", netUsdcMicro });
   });
   it("fails a trade whose transaction failed", async () => {
     const o = await order(fixture("failed"));

@@ -16,6 +16,7 @@
 | A session outliving an account change | A new sign-in in the same browser revokes the old session on the server |
 | Claiming money that has gone | A card funding is attributed to sales only after a successful check of the wallet's real balance |
 | A fake sale | A live sale needs a recognised, signed, finalized swap on Solana. Token and USDC movements alone don't count |
+| SOL bought and sold in one transaction, passed off as a sale | The wallet's SOL, wrapped or not, must fall by at least the amount sold |
 | Signing something other than the order | TRAZA checks a provider's transaction before the wallet sees it, and refuses it if the check can't be completed. See [below](#transactions-a-wallet-signs) |
 | A transaction changed after TRAZA checked it | Only the wallet's valid signature over the exact prepared message is accepted |
 | Calls to the jobs endpoint | A 32-character secret, compared in constant time. Without one, the endpoint answers 404 |
@@ -42,7 +43,7 @@ Refusals are written to the audit log. If the provider built the wrong transacti
 What this doesn't cover:
 
 - **The simulation shows what would happen now.** Between signing and landing, only the swap program enforces the minimum.
-- **Sales of SOL that aren't sales.** Buying SOL and selling it in the same transaction can pass as a sale of SOL. The minimum USDC still has to be met. See the [proposed fix](0X_VERIFICATION_PROPOSAL.md#a-gap-to-close-first).
+- **Other tokens bought and sold in one transaction.** This is refused for SOL. For any other token, TRAZA checks that the wallet ends up with less of it, but not with as much less as was sold. The USDC counted would be right, and the amount of the token sold would be too high. The rule used for SOL would close this. It gives the same answer as today for all 436 real transactions we tried, and needs a decision.
 - **Purchases.** There are no checks for them, so TRAZA refuses to offer one for signing.
 - **Wallets that add their own checks**, as Phantom can. The message is no longer the prepared one, so TRAZA refuses it and says why.
 

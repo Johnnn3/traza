@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import bs58 from "bs58";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Environment, EvidenceStatus } from "@/lib/evidence";
 import { MAX_MICRO } from "@/lib/money";
 import { db, schema } from "@/server/db";
@@ -32,12 +32,10 @@ export async function makeWallet(environment: Environment = "demo", userId?: str
 }
 export type TestWallet = Awaited<ReturnType<typeof makeWallet>>;
 
-export async function makeTrade(w: TestWallet, micro: bigint, at: Date, over: Partial<typeof schema.trades.$inferInsert> = {}) {
-  const mint = `mint-${randomUUID()}`;
-  const [token] = await db()
-    .insert(schema.tokens)
-    .values({ environment: w.scope.environment, mint, symbol: "TEST", name: "Test token", decimals: 6 })
-    .returning();
+export async function makeTrade(w: TestWallet, micro: bigint, at: Date, { mint = `mint-${randomUUID()}`, ...over }: Partial<typeof schema.trades.$inferInsert> & { mint?: string } = {}) {
+  // A token has one record, whichever trade or test needed it first.
+  await db().insert(schema.tokens).values({ environment: w.scope.environment, mint, symbol: "TEST", name: "Test token", decimals: 6 }).onConflictDoNothing();
+  const [token] = await db().select().from(schema.tokens).where(and(eq(schema.tokens.environment, w.scope.environment), eq(schema.tokens.mint, mint)));
   const [trade] = await db()
     .insert(schema.trades)
     .values({
