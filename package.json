@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "tsx scripts/e2e.ts",
+    "worker": "node --conditions=react-server --import tsx scripts/worker.ts",
     "db:start": "tsx scripts/db-local.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --conditions=react-server --import tsx scripts/migrate.ts",

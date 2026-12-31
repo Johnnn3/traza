@@ -57,7 +57,7 @@ export default async function FundingPage({ params }: PageProps<"/card/fundings/
                   <div className="text-right">
                     <p className="font-semibold">{formatUsd(slice.amountMicro)}</p>
                     <p className="text-[13px] text-ink-3">
-                      {[slice.reservedMicro && `${formatUsd(slice.reservedMicro)} reserved`, slice.heldMicro && `${formatUsd(slice.heldMicro)} on card`, slice.consumedMicro && `${formatUsd(slice.consumedMicro)} ${slice.kind === "fee" ? "paid" : "spent"}`, slice.releasedMicro && `${formatUsd(slice.releasedMicro)} given back`].filter(Boolean).join(", ")}
+                      {[slice.reservedMicro && `${formatUsd(slice.reservedMicro)} reserved`, slice.heldMicro && `${formatUsd(slice.heldMicro)} on card`, slice.setAsideMicro && `${formatUsd(slice.setAsideMicro)} set aside`, slice.consumedMicro && `${formatUsd(slice.consumedMicro)} ${slice.kind === "fee" ? "paid" : "spent"}`, slice.releasedMicro && `${formatUsd(slice.releasedMicro)} given back`].filter(Boolean).join(", ")}
                     </p>
                   </div>
                 </li>

@@ -4,7 +4,7 @@ import { ArrowRight, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { connect, isRejection, signMessage, useSolanaWallets, WALLET_KEY, type SolanaWallet } from "@/lib/wallets";
+import { connect, isRejection, signMessage, UnsupportedWalletError, useSolanaWallets, WALLET_KEY, type SolanaWallet } from "@/lib/wallets";
 import { Button } from "./ui/button";
 import { Notice } from "./ui/panel";
 
@@ -26,19 +26,30 @@ export function SignIn({ demo, live }: { demo: boolean; live: boolean }) {
 
   async function signIn(wallet: SolanaWallet) {
     setError(null);
+    let signing = false;
     try {
       setStep({ wallet: wallet.name, stage: "connecting" });
       const account = await connect(wallet);
       if (!account) return setError(`${wallet.name} didn't share a Solana account. Choose one in the wallet, then try again.`);
       const { nonce, message } = await api<{ nonce: string; message: string }>("/api/auth/nonce", { address: account.address });
       setStep({ wallet: wallet.name, stage: "signing" });
+      signing = true;
       const signature = bs58.encode(await signMessage(wallet, account, message));
+      signing = false;
       setStep({ wallet: wallet.name, stage: "verifying" });
       await api("/api/auth/verify", { nonce, address: account.address, signature });
       localStorage.setItem(WALLET_KEY, wallet.name);
       enter();
     } catch (e) {
-      setError(isRejection(e) ? "You declined the request in your wallet. Nothing was signed. You can try again." : errorMessage(e));
+      setError(
+        isRejection(e)
+          ? "You declined the request in your wallet. Nothing was signed. You can try again."
+          : e instanceof UnsupportedWalletError
+            ? e.message
+            : signing
+              ? `${wallet.name} couldn't sign the message. Some hardware wallets can't sign messages like this one. If yours is one of them, try an account that isn't on it.`
+              : errorMessage(e),
+      );
     } finally {
       setStep(null);
     }

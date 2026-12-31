@@ -2,24 +2,27 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { EvidenceStatus } from "@/lib/evidence";
 import { audit } from "../audit";
 import type { Session } from "../auth/service";
-import { db, schema } from "../db";
+import { db, schema, type Executor } from "../db";
 import { AppError, notFound } from "../errors";
 import { recordSaleProceeds, redeployProceeds } from "../money-trail/engine";
 import { scopeOf, withWalletLock, type Scope } from "../money-trail/ledger";
 import { tradingProvider } from "../providers";
-import { verifySaleOnSolana } from "../verification/solana";
-import { ProviderRejectedError, type TradeOrder } from "./provider";
+import { isInconclusive, recordVerification, verifySaleOnSolana } from "../verification/solana";
+import { tryReconcile } from "../wallet/reconcile";
+import { ProviderRejectedError, TRADE_IN_FLIGHT, type OrderReferences, type TradeOrder } from "./provider";
 
 const { tokens, trades, wallets } = schema;
 export type Trade = typeof trades.$inferSelect;
 
 /** How long a missing order may be unknown to the provider before we treat it as never sent. */
 export const LOST_AFTER_MS = 2 * 60_000;
+/** Allowance for Solana's clock and ours disagreeing about which came first. */
+const CLOCK_SKEW_MS = 5 * 60_000;
 
 const owned = (scope: Scope, id: string) => and(eq(trades.id, id), eq(trades.walletId, scope.walletId), eq(trades.environment, scope.environment));
 
-async function load(scope: Scope, id: string) {
-  const [row] = await db()
+async function load(scope: Scope, id: string, executor: Executor = db()) {
+  const [row] = await executor
     .select({ trade: trades, token: tokens, address: wallets.address })
     .from(trades)
     .innerJoin(tokens, eq(tokens.id, trades.tokenId))
@@ -110,7 +113,7 @@ async function failTrade(scope: Scope, id: string, reason: string) {
   const [failed] = await db()
     .update(trades)
     .set({ status: "failed", failureReason: reason, evidence: "unable_to_verify", updatedAt: new Date() })
-    .where(and(owned(scope, id), inArray(trades.status, ["signed", "submitted", "confirmed"])))
+    .where(and(owned(scope, id), inArray(trades.status, [...TRADE_IN_FLIGHT])))
     .returning();
   if (failed) await audit(db(), { action: "trade.failed", ...scope, entityType: "trade", entityId: id });
   return failed ?? (await load(scope, id)).trade;
@@ -126,19 +129,34 @@ export async function cancelTrade(session: Session, id: string) {
   return row ?? (await load(scope, id)).trade;
 }
 
-export const isTradePending = (t: Pick<Trade, "status">) => ["signed", "submitted", "confirmed"].includes(t.status);
+export const isTradePending = (t: Pick<Trade, "status">) => (TRADE_IN_FLIGHT as readonly string[]).includes(t.status);
+
+/** Fills in references a lost submit response never delivered. One that's already known is never replaced. */
+async function learnReferences(scope: Scope, trade: Trade, { ref, signature }: OrderReferences): Promise<Trade> {
+  if ((ref && trade.providerRef && ref !== trade.providerRef) || (signature && trade.signature && signature !== trade.signature)) {
+    throw new AppError("conflict", "The provider gave a second reference for the same trade.");
+  }
+  if ((!ref || trade.providerRef) && (!signature || trade.signature)) return trade;
+  const [row] = await db()
+    .update(trades)
+    .set({ providerRef: trade.providerRef ?? ref, signature: trade.signature ?? signature, updatedAt: new Date() })
+    .where(owned(scope, trade.id))
+    .returning();
+  return row!;
+}
 
 /** Asks the provider for the latest state and applies it. Safe to call at any time, repeatedly. */
 export async function syncTrade(scope: Scope, id: string): Promise<Trade> {
-  const { trade, token, address } = await load(scope, id);
-  if (!isTradePending(trade)) return trade;
-  const status = await tradingProvider(scope.environment).getStatus({ tradeId: id, ref: trade.providerRef });
+  const { trade: stored, token, address } = await load(scope, id);
+  if (!isTradePending(stored)) return stored;
+  const status = await tradingProvider(scope.environment).getStatus({ tradeId: id, ref: stored.providerRef });
 
-  if (status.state === "failed") return failTrade(scope, id, status.reason);
   if (status.state === "not_found") {
-    if (Date.now() - trade.updatedAt.getTime() < LOST_AFTER_MS) return trade;
+    if (Date.now() - stored.updatedAt.getTime() < LOST_AFTER_MS) return stored;
     return failTrade(scope, id, "The provider never received this order.");
   }
+  const trade = await learnReferences(scope, stored, status);
+  if (status.state === "failed") return failTrade(scope, id, status.reason);
   if (status.state === "confirmed" && trade.status !== "confirmed") {
     const [row] = await db()
       .update(trades)
@@ -152,14 +170,27 @@ export async function syncTrade(scope: Scope, id: string): Promise<Trade> {
   let result = { netUsdcMicro: status.netUsdcMicro, tokenAmount: status.tokenAmount, at: status.at };
   let evidence: EvidenceStatus = scope.environment === "demo" ? "sample" : "sandbox_test";
   if (scope.environment === "live") {
-    // The provider's word isn't enough for a live sale: use what Solana shows.
-    const check = trade.side === "sell" && trade.signature ? await verifySaleOnSolana({ signature: trade.signature, wallet: address, mint: token.mint }) : null;
-    if (trade.side === "sell" && !check) return trade; // Couldn't check yet. Try again on the next sync.
-    evidence = check?.ok ? "verified_solana" : "unable_to_verify";
-    if (check?.ok) result = check;
+    evidence = "unable_to_verify";
+    if (trade.side === "sell") {
+      // The provider's word isn't enough for a live sale: use what Solana shows.
+      const check = await verifySaleOnSolana({
+        signature: trade.signature,
+        wallet: address,
+        mint: token.mint,
+        orderedAmount: trade.tokenAmount,
+        notBefore: new Date(trade.createdAt.getTime() - CLOCK_SKEW_MS),
+      });
+      await withWalletLock(scope, (tx) => recordVerification(tx, scope, id, trade.signature, check));
+      if (isInconclusive(check)) return trade; // Neither proven nor disproven. The next sync asks again.
+      if (check.reason === "failed_on_chain") return failTrade(scope, id, "This transaction failed on Solana, so nothing was sold.");
+      if (check.outcome === "verified") {
+        evidence = "verified_solana";
+        result = { netUsdcMicro: check.netUsdcMicro, tokenAmount: check.tokenAmount, at: check.at };
+      }
+    }
   }
 
-  return withWalletLock(scope, async (tx) => {
+  const finalized = await withWalletLock(scope, async (tx) => {
     const [row] = await tx
       .update(trades)
       .set({
@@ -171,12 +202,15 @@ export async function syncTrade(scope: Scope, id: string): Promise<Trade> {
         evidence,
         updatedAt: new Date(),
       })
-      .where(and(owned(scope, id), inArray(trades.status, ["signed", "submitted", "confirmed"])))
+      .where(and(owned(scope, id), inArray(trades.status, [...TRADE_IN_FLIGHT])))
       .returning();
-    if (!row) return (await load(scope, id)).trade;
+    if (!row) return null;
     if (row.side === "sell") await recordSaleProceeds(scope, id, tx);
     else await redeployProceeds(scope, { tradeId: id, usdcMicro: result.netUsdcMicro, at: result.at }, tx);
     await audit(tx, { action: "trade.finalized", ...scope, entityType: "trade", entityId: id });
     return row;
   });
+  if (!finalized) return (await load(scope, id)).trade; // Another check got there first.
+  await tryReconcile(scope, "trade_settled");
+  return finalized;
 }

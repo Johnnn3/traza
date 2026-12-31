@@ -11,11 +11,16 @@
 | Stolen cookie | HttpOnly, SameSite=Lax, 24-hour limit. On HTTPS, also Secure with the `__Host-` prefix |
 | Cross-site requests | Every non-GET request must carry this app's exact `Origin` |
 | Reading another user's data | Each query filters on wallet and environment. Other users' records return 404 |
-| Mixing environments | Composite foreign keys and check constraints in PostgreSQL |
+| Mixing environments | Composite foreign keys and check constraints in PostgreSQL. A provider can't be registered for another environment, and a receipt refuses to render mixed records |
+| Going live by accident | Only Demo is on by default. A missing provider is an error, never a fallback |
+| A session outliving an account change | A new sign-in in the same browser revokes the old session on the server |
+| Claiming money that has gone | A card funding is attributed to sales only after a successful check of the wallet's real balance |
+| A fake sale | A live sale needs a recognised, signed, finalized swap on Solana. Token and USDC movements alone don't count |
+| Calls to the jobs endpoint | A 32-character secret, compared in constant time. Without one, the endpoint answers 404 |
 | Double spending proceeds | Wallet row lock, idempotency keys, bucket constraints |
-| Tampering with history | Append-only triggers on ledger, audit log, refunds and reversals |
+| Tampering with history | Append-only triggers on ledger, audit log, refunds, reversals and reconciliation evidence |
 | Script injection | Content Security Policy with a fresh nonce per request |
-| Leaking details | Errors show a reference. Logs hold the error type and stack location, not the message |
+| Leaking details | Errors show a reference. Logs hold the error type and stack location, not the message. Alerts hold record ids and codes |
 
 ## Receipts
 
@@ -32,9 +37,10 @@ Private keys, recovery phrases, full card numbers, CVVs and one-time codes. The 
 1. **Rate limiting by visitor needs a trusted proxy.** Without `TRUST_PROXY=true`, all signed-out visitors share one allowance, so one person could block sign-in for others.
 2. **Database roles.** The app connects as the schema owner, which could disable the triggers. Use a restricted runtime role and a separate migration role.
 3. **No independent review.** The code hasn't had a security audit or penetration test.
-4. **Hardware wallets.** Some can't sign plain messages and will fail to sign in.
-5. **Session management.** Users can sign out of the current session only.
+4. **Hardware wallets.** They may be unable to sign in, because TRAZA accepts only a signature over its exact message. See [Supported wallets](ARCHITECTURE.md#supported-wallets). Verification isn't weakened for them.
+5. **Session management.** Users can sign out of the current session only. Wallet changes are noticed by the open page, so a session with no page open lasts until it expires, at most 24 hours.
 6. **Data retention.** Demo workspaces, sessions and audit logs are kept forever. Set a policy that covers privacy law and the append-only design.
 7. **CDN.** Public receipts send `no-store`. If you add a CDN, make sure it respects that, or purge on unpublish.
 8. **Dependencies.** The project uses `embedded-postgres`, a beta release, for development and tests only. Never use it in production.
-9. **Compliance.** Card issuing, identity checks and sanctions screening aren't covered.
+9. **Solana RPC.** Verification trusts the RPC you configure. TRAZA checks that it serves mainnet, but a dishonest or compromised one could invent transactions. Use a provider you trust, or compare two.
+10. **Compliance.** Card issuing, identity checks and sanctions screening aren't covered.

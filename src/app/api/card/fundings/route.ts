@@ -8,6 +8,7 @@ export const POST = route(
     body: z.strictObject({
       amountMicro: unitString,
       expectedFeeMicro: z.string().regex(/^\d{1,18}$/).transform(BigInt),
+      expectedAttributedMicro: z.string().regex(/^\d{1,18}$/).transform(BigInt).optional(),
       idempotencyKey: z.uuid(),
       simulate: z.enum(["success", "fail", "uncertain"]).optional(),
     }),

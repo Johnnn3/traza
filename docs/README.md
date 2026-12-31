@@ -2,7 +2,7 @@
 
 TRAZA connects Solana token sales to card purchases. Its Money Trail records each sale's net USDC proceeds, attributes them to card funding and purchases, and turns the result into a receipt people can share. Every event says where its evidence comes from.
 
-Phase 1 runs end to end in a **Demo** environment with sample data. Wallet sign-in is real. Live trading and cards aren't connected: they need Vibed's private APIs.
+Phase 1 runs end to end in a **Demo** environment with sample data, and only Demo is switched on by default. Wallet sign-in is real but belongs to Live, so it appears once you enable Live. Live trading and cards aren't connected: they need Vibed's private APIs.
 
 | Document | Covers |
 | --- | --- |
@@ -36,10 +36,24 @@ If `npm install` skips install scripts, run `npm approve-scripts esbuild @embedd
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `APP_URL` | In production | Public origin. Must be `https` unless it's localhost. Sign-in messages are bound to it |
-| `ENABLED_ENVIRONMENTS` | No | Comma-separated: `demo`, `sandbox`, `live`. Defaults to `demo,live` |
-| `SOLANA_RPC_URL` | For live sales | Server-side mainnet RPC used to verify sales |
+| `ENABLED_ENVIRONMENTS` | No | Comma-separated: `demo`, `sandbox`, `live`. Defaults to `demo`. Nothing else is ever enabled automatically |
+| `SOLANA_RPC_URL` | For Live | Server-side mainnet RPC. Verifies sales and reads live wallets' USDC. Without it, nothing live is verified or attributed |
+| `JOB_SECRET` | No | At least 32 characters. Turns on `/api/jobs/reconcile` for a scheduler |
+| `ALERT_WEBHOOK_URL` | No | Also sends operator alerts here as JSON. They always go to the error log |
 | `TRUST_PROXY` | No | `true` only behind a proxy that overwrites `x-forwarded-for` |
 | `TEST_DATABASE_URL` | No | Runs the tests against your own empty database |
+
+## Background checks
+
+Trades, card fundings and wallet balances are reconciled in the background, so nobody has to keep the app open. **You have to run this yourself.** Pick one:
+
+- `npm run worker` keeps running and checks every 5 seconds.
+- `npm run worker -- --once` does one round, for cron or Task Scheduler.
+- `POST /api/jobs/reconcile` with `Authorization: Bearer <JOB_SECRET>` does one round, for a hosted scheduler. `GET` on the same address answers 200 when the checks are healthy and 503 when they aren't.
+
+After 12 attempts an operation stops being retried and raises an alert. Once the cause is fixed, `npm run worker -- --requeue <id>` (or `all`) puts it back.
+
+Without any of these, unfinished operations move on only while someone has the app open.
 
 ## Database
 
@@ -57,7 +71,9 @@ npm run build
 npm run test:e2e      # needs `npm start` running, and Chrome or Edge installed
 ```
 
-Add `-- --shots <folder>` to `test:e2e` to save screenshots.
+Add `-- --shots <folder>` to `test:e2e` to save screenshots. To include wallet sign-in, start a second server with `ENABLED_ENVIRONMENTS=demo,live`, `PORT=3001` and `APP_URL=http://localhost:3001`, and set `E2E_LIVE_URL=http://localhost:3001`. Otherwise that part is skipped, and the output says so.
+
+On Windows, if Vitest says it "failed to find the current suite", the terminal is in a folder with a lower-case drive letter. Run `cd D:\TRAZA` with a capital letter and try again.
 
 ## Demo walkthrough
 
@@ -69,4 +85,6 @@ Add `-- --shots <folder>` to `test:e2e` to save screenshots.
 6. Choose what to share and publish. Open the link in a private window to see what a visitor sees.
 7. Choose **Take down** and reload the visitor's page.
 
-The review steps can also simulate a failed sale, a declined card load, or a timeout with an unknown outcome. The card merchants include one that pays in euros and one that supplies no USD figure.
+The review steps can also simulate a failed sale, a declined card load, or a timeout with an unknown outcome. The card merchants include one that pays in euros and one that supplies no USD figure. On that purchase's page, **Simulate USD figure** supplies it late.
+
+In **Settings**, **Simulate a transfer out** moves sample USDC without telling the Money Trail, so you can watch the balance check find it.

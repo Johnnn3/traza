@@ -16,8 +16,9 @@ export type Scope = {
 export const scopeOf = (s: { walletId: string; environment: Environment }): Scope => ({ walletId: s.walletId, environment: s.environment });
 
 export type LedgerType = (typeof schema.ledgerTypeEnum.enumValues)[number];
-type SaleBucket = "availableMicro" | "reservedMicro" | "allocatedMicro" | "consumedMicro" | "feesMicro" | "redeployedMicro";
-type AllocationBucket = "reservedMicro" | "heldMicro" | "consumedMicro" | "releasedMicro";
+export type LedgerEntry = typeof ledgerEntries.$inferSelect;
+type SaleBucket = "availableMicro" | "reservedMicro" | "allocatedMicro" | "consumedMicro" | "feesMicro" | "redeployedMicro" | "withdrawnMicro" | "setAsideMicro";
+type AllocationBucket = "reservedMicro" | "heldMicro" | "consumedMicro" | "releasedMicro" | "setAsideMicro";
 
 /**
  * How each entry type moves money between buckets. This table is the whole
@@ -36,6 +37,20 @@ export const MOVEMENTS: Record<
   consume: { sale: ["allocatedMicro", "consumedMicro"], allocation: ["heldMicro", "consumedMicro"] },
   restore: { sale: ["consumedMicro", "allocatedMicro"], allocation: ["consumedMicro", "heldMicro"] },
   return: { sale: ["allocatedMicro", "availableMicro"], allocation: ["heldMicro", "releasedMicro"] },
+  // USDC that left the wallet outside TRAZA. There is no way back: a later deposit isn't sale proceeds.
+  withdraw: { sale: ["availableMicro", "withdrawnMicro"], allocation: null },
+  // Card credit a purchase with no USD figure may have used, and its release once that is known.
+  set_aside: { sale: ["allocatedMicro", "setAsideMicro"], allocation: ["heldMicro", "setAsideMicro"] },
+  put_back: { sale: ["setAsideMicro", "allocatedMicro"], allocation: ["setAsideMicro", "heldMicro"] },
+};
+
+const bucketsOf = <K extends "sale" | "allocation">(kind: K) =>
+  [...new Set(Object.values(MOVEMENTS).flatMap((m) => m[kind] ?? []).filter((b) => b !== null))] as (K extends "sale" ? SaleBucket : AllocationBucket)[];
+
+/** What each entry type does to the credit a slice holds on the card: adds to it, takes from it, or neither. */
+export const heldChange = (type: LedgerType): 1n | -1n | 0n => {
+  const move = MOVEMENTS[type].allocation;
+  return move?.[1] === "heldMicro" ? 1n : move?.[0] === "heldMicro" ? -1n : 0n;
 };
 
 export type Posting = {
@@ -50,6 +65,7 @@ export type Posting = {
   tradeId?: string | null;
   refundId?: string | null;
   reversalId?: string | null;
+  balanceCheckId?: string | null;
   reversesId?: string | null;
 };
 
@@ -57,8 +73,8 @@ export type Posting = {
  * Appends one entry and applies it to the bucket projections. Nothing else in
  * the codebase writes to those columns after insertion.
  */
-export async function post(tx: Tx, scope: Scope, p: Posting) {
-  await tx.insert(ledgerEntries).values({ ...scope, ...p });
+export async function post(tx: Tx, scope: Scope, p: Posting): Promise<LedgerEntry> {
+  const [entry] = await tx.insert(ledgerEntries).values({ ...scope, ...p }).returning();
   const move = MOVEMENTS[p.type];
 
   // `proceeds_recorded` and `reserve` create their target bucket with the row itself.
@@ -76,6 +92,7 @@ export async function post(tx: Tx, scope: Scope, p: Posting) {
       .set({ [from]: sql`${allocations[from]} - ${p.amountMicro}`, [to]: sql`${allocations[to]} + ${p.amountMicro}` } as Record<string, SQL>)
       .where(and(eq(allocations.id, p.allocationId), eq(allocations.walletId, scope.walletId)));
   }
+  return entry!;
 }
 
 /**
@@ -129,11 +146,7 @@ export async function reconcile(scope: Scope): Promise<string[]> {
   const compare = (kind: string, id: string, bucket: string, actual: bigint, expected = 0n) => {
     if (actual !== expected) problems.push(`${kind} ${id} ${bucket}: projected ${actual}, ledger ${expected}`);
   };
-  for (const s of sales)
-    for (const b of ["availableMicro", "reservedMicro", "allocatedMicro", "consumedMicro", "feesMicro", "redeployedMicro"] as const)
-      compare("sale", s.id, b, s[b], saleTotals.get(`${s.id}.${b}`));
-  for (const a of allocs)
-    for (const b of ["reservedMicro", "heldMicro", "consumedMicro", "releasedMicro"] as const)
-      compare("allocation", a.id, b, a[b], allocationTotals.get(`${a.id}.${b}`));
+  for (const s of sales) for (const b of bucketsOf("sale")) compare("sale", s.id, b, s[b], saleTotals.get(`${s.id}.${b}`));
+  for (const a of allocs) for (const b of bucketsOf("allocation")) compare("allocation", a.id, b, a[b], allocationTotals.get(`${a.id}.${b}`));
   return problems;
 }

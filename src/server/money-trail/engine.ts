@@ -1,18 +1,29 @@
-import { and, asc, desc, eq, gt, lt, lte, sql } from "drizzle-orm";
-import type { AttributionStatus, Environment, EvidenceStatus } from "@/lib/evidence";
+import { and, asc, desc, eq, gt, lt, or, sql, type SQL } from "drizzle-orm";
+import type { Environment, EvidenceStatus } from "@/lib/evidence";
 import { minBig, sumBig } from "@/lib/money";
 import { AppError, notFound } from "../errors";
 import { schema, type Tx } from "../db";
 import { post, withWalletLock, type Scope } from "./ledger";
+import { applyRestore, FUNDING_IN_FLIGHT, planRestore, purchaseById, putBack, settleCard } from "./settle";
 
-const { allocations, cardFundings, cardPurchases, ledgerEntries, moneyTrails, refunds, reversals, saleProceeds, tokens, trades } = schema;
+const { allocations, cardFundings, cardPurchases, ledgerEntries, moneyTrails, purchaseConversions, refunds, reversals, saleProceeds, tokens, trades } = schema;
 
 export type Funding = typeof cardFundings.$inferSelect;
 export type Purchase = typeof cardPurchases.$inferSelect;
 
 /** The only evidence that makes a sale's proceeds usable, per environment. */
-const ELIGIBLE_SALE_EVIDENCE: Record<Environment, EvidenceStatus> = {
+export const ELIGIBLE_SALE_EVIDENCE: Record<Environment, EvidenceStatus> = {
   live: "verified_solana",
+  sandbox: "sandbox_test",
+  demo: "sample",
+};
+
+/**
+ * What a provider's confirmation of a card load proves. The provider moves this
+ * money itself, so its word confirms the load, while a purchase it only reports.
+ */
+export const CONFIRMED_FUNDING_EVIDENCE: Record<Environment, EvidenceStatus> = {
+  live: "confirmed_vibed",
   sandbox: "sandbox_test",
   demo: "sample",
 };
@@ -80,8 +91,8 @@ export async function recordSaleProceeds(scope: Scope, tradeId: string, outer?: 
   );
 }
 
-/** Earliest eligible lots first, limited to sales that happened strictly before `before`. */
-const eligibleSales = (tx: Tx, scope: Scope, before: Date) =>
+/** Lots with verified proceeds left, earliest sale first. `sold` limits them by when the sale happened. */
+export const eligibleSales = (tx: Tx, scope: Scope, sold?: SQL) =>
   tx
     .select()
     .from(saleProceeds)
@@ -89,7 +100,7 @@ const eligibleSales = (tx: Tx, scope: Scope, before: Date) =>
       and(
         inScope(saleProceeds, scope),
         eq(saleProceeds.evidence, ELIGIBLE_SALE_EVIDENCE[scope.environment]),
-        lt(saleProceeds.soldAt, before),
+        sold,
         gt(saleProceeds.availableMicro, 0n),
       ),
     )
@@ -110,7 +121,7 @@ export async function redeployProceeds(scope: Scope, input: { tradeId: string; u
         .limit(1);
       if (done) return;
       let left = input.usdcMicro;
-      for (const sale of await eligibleSales(tx, scope, input.at)) {
+      for (const sale of await eligibleSales(tx, scope, lt(saleProceeds.soldAt, input.at))) {
         if (left === 0n) break;
         const take = minBig(left, sale.availableMicro);
         left -= take;
@@ -128,6 +139,22 @@ export async function redeployProceeds(scope: Scope, input: { tradeId: string; u
   );
 }
 
+/**
+ * A balance check found that these proceeds have left the wallet. New entries
+ * record it; the original ones stay as they are. Must run under the wallet's
+ * lock, which every caller already holds for the check itself.
+ */
+export async function withdrawProceeds(
+  tx: Tx,
+  scope: Scope,
+  takes: { saleProceedsId: string; amountMicro: bigint }[],
+  input: { balanceCheckId: string; at: Date; key: string },
+) {
+  for (const take of takes) {
+    await post(tx, scope, { ...take, type: "withdraw", balanceCheckId: input.balanceCheckId, occurredAt: input.at, idempotencyKey: `withdraw:${input.key}:${take.saleProceedsId}` });
+  }
+}
+
 /* ---------- funding ---------- */
 
 export type BeginFunding = {
@@ -137,44 +164,66 @@ export type BeginFunding = {
   estimatedFeeMicro: bigint;
   provider: string;
   initiatedAt: Date;
+  /**
+   * The most that may be attributed to sales, from a check of the wallet's real
+   * balance. Deliberately required: recorded proceeds alone don't prove the
+   * money is still there.
+   */
+  attributableMicro: bigint;
+  balanceCheckId: string | null;
 };
 
 /** Creates the funding and reserves proceeds for it, before the provider is contacted. */
-export async function beginFunding(scope: Scope, input: BeginFunding): Promise<{ funding: Funding; created: boolean }> {
+export async function beginFunding(
+  scope: Scope,
+  { attributableMicro, ...input }: BeginFunding,
+  outer?: Tx,
+): Promise<{ funding: Funding; created: boolean; attributedMicro: bigint }> {
   if (input.requestedMicro <= 0n || input.estimatedFeeMicro < 0n) throw new AppError("validation", "Enter an amount greater than zero.");
-  return withWalletLock(scope, async (tx) => {
-    const [existing] = await tx
-      .select()
-      .from(cardFundings)
-      .where(and(inScope(cardFundings, scope), eq(cardFundings.idempotencyKey, input.idempotencyKey)));
-    if (existing) {
-      if (existing.requestedMicro !== input.requestedMicro || existing.cardId !== input.cardId) {
-        throw new AppError("conflict", "This request was already used for a different funding.");
+  return withWalletLock(
+    scope,
+    async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(cardFundings)
+        .where(and(inScope(cardFundings, scope), eq(cardFundings.idempotencyKey, input.idempotencyKey)));
+      if (existing) {
+        if (existing.requestedMicro !== input.requestedMicro || existing.cardId !== input.cardId) {
+          throw new AppError("conflict", "This request was already used for a different funding.");
+        }
+        return { funding: existing, created: false, attributedMicro: 0n };
       }
-      return { funding: existing, created: false };
-    }
 
-    const [funding] = await tx.insert(cardFundings).values({ ...scope, ...input, status: "reserved" }).returning();
-    const pool = (await eligibleSales(tx, scope, input.initiatedAt)).map((s) => ({ id: s.id, left: s.availableMicro }));
+      const [funding] = await tx.insert(cardFundings).values({ ...scope, ...input, status: "reserved" }).returning();
+      let allowed = attributableMicro;
+      const pool = (await eligibleSales(tx, scope, lt(saleProceeds.soldAt, input.initiatedAt))).map((s) => {
+        const left = minBig(s.availableMicro, allowed);
+        allowed -= left;
+        return { id: s.id, left };
+      });
 
-    // The card credit is covered before the fee, so a shortfall falls on the fee first.
-    let position = 0;
-    for (const [kind, target] of [["principal", input.requestedMicro], ["fee", input.estimatedFeeMicro]] as const) {
-      let left = target;
-      for (const lot of pool) {
-        if (left === 0n) break;
-        const take = minBig(left, lot.left);
-        if (take === 0n) continue;
-        lot.left -= take;
-        left -= take;
-        await reserveSlice(tx, scope, { fundingId: funding!.id, saleProceedsId: lot.id, kind, position: position++, amountMicro: take, at: input.initiatedAt });
+      // The card credit is covered before the fee, so a shortfall falls on the fee first.
+      let position = 0;
+      let attributedMicro = 0n;
+      for (const [kind, target] of [["principal", input.requestedMicro], ["fee", input.estimatedFeeMicro]] as const) {
+        let left = target;
+        for (const lot of pool) {
+          if (left === 0n) break;
+          const take = minBig(left, lot.left);
+          if (take === 0n) continue;
+          lot.left -= take;
+          left -= take;
+          attributedMicro += take;
+          await reserveSlice(tx, scope, { fundingId: funding!.id, saleProceedsId: lot.id, kind, position: position++, amountMicro: take, at: input.initiatedAt });
+        }
+        if (left > 0n) {
+          await reserveSlice(tx, scope, { fundingId: funding!.id, saleProceedsId: null, kind, position: position++, amountMicro: left, at: input.initiatedAt });
+        }
       }
-      if (left > 0n) {
-        await reserveSlice(tx, scope, { fundingId: funding!.id, saleProceedsId: null, kind, position: position++, amountMicro: left, at: input.initiatedAt });
-      }
-    }
-    return { funding: funding!, created: true };
-  });
+      return { funding: funding!, created: true, attributedMicro };
+    },
+    outer,
+  );
 }
 
 async function reserveSlice(
@@ -209,6 +258,9 @@ async function reserveSlice(
   return slice!;
 }
 
+/** The provider hasn't given a final answer, so the card may or may not have been credited. */
+export const isInFlight = (f: Pick<Funding, "status">) => (FUNDING_IN_FLIGHT as readonly string[]).includes(f.status);
+
 async function lockedFunding(tx: Tx, scope: Scope, fundingId: string) {
   const [funding] = await tx.select().from(cardFundings).where(and(eq(cardFundings.id, fundingId), inScope(cardFundings, scope)));
   if (!funding) throw notFound("card funding");
@@ -227,17 +279,21 @@ const slicesOf = (tx: Tx, scope: Scope, fundingId: string) =>
  * The provider accepted the request, or we can't tell whether it did.
  * Reservations stay in place either way.
  */
-export async function markFundingInFlight(scope: Scope, fundingId: string, input: { status: "processing" | "unknown"; providerRef?: string }) {
+export async function markFundingInFlight(scope: Scope, fundingId: string, input: { status: "processing" | "unknown"; providerRef?: string }, outer?: Tx) {
   return withWalletLock(scope, async (tx) => {
     const funding = await lockedFunding(tx, scope, fundingId);
-    if (!["reserved", "processing", "unknown"].includes(funding.status)) return funding;
+    if (!isInFlight(funding)) return funding;
+    // Several checks can report "unknown". Only a known reference ever replaces a missing one.
+    if (input.providerRef && funding.providerRef && input.providerRef !== funding.providerRef) {
+      throw new AppError("conflict", "The provider gave a second reference for the same funding.");
+    }
     const [updated] = await tx
       .update(cardFundings)
-      .set({ status: input.status, providerRef: input.providerRef ?? funding.providerRef, updatedAt: new Date() })
+      .set({ status: input.status, providerRef: funding.providerRef ?? input.providerRef, updatedAt: new Date() })
       .where(eq(cardFundings.id, fundingId))
       .returning();
     return updated!;
-  });
+  }, outer);
 }
 
 /** Settles against the amounts the provider confirmed, which can differ from the estimate. */
@@ -245,6 +301,7 @@ export async function confirmFunding(
   scope: Scope,
   fundingId: string,
   input: { creditedMicro: bigint; feeMicro: bigint; evidence: EvidenceStatus; confirmedAt: Date },
+  outer?: Tx,
 ) {
   if (input.creditedMicro <= 0n || input.feeMicro < 0n) throw new AppError("validation", "The confirmed amounts are invalid.");
   return withWalletLock(scope, async (tx) => {
@@ -286,12 +343,14 @@ export async function confirmFunding(
       })
       .where(eq(cardFundings.id, fundingId))
       .returning();
+    // Purchases may have been reported before this confirmation.
+    await settleCard(tx, scope, funding.cardId, { since: input.confirmedAt, trigger: "funding_confirmed" });
     return updated!;
-  });
+  }, outer);
 }
 
 /** Releases every reservation. Call only when the provider's answer is definitive. */
-export async function closeFunding(scope: Scope, fundingId: string, input: { status: "failed" | "cancelled"; reason: string; at: Date }) {
+export async function closeFunding(scope: Scope, fundingId: string, input: { status: "failed" | "cancelled"; reason: string; at: Date }, outer?: Tx) {
   return withWalletLock(scope, async (tx) => {
     const funding = await lockedFunding(tx, scope, fundingId);
     if (funding.status === "failed" || funding.status === "cancelled") return funding;
@@ -316,8 +375,10 @@ export async function closeFunding(scope: Scope, fundingId: string, input: { sta
       .set({ status: input.status, failureReason: input.reason, updatedAt: new Date() })
       .where(eq(cardFundings.id, fundingId))
       .returning();
+    // Nothing reached the card, but purchases may have been waiting to find that out.
+    await settleCard(tx, scope, funding.cardId, { since: null, trigger: "funding_closed" });
     return updated!;
-  });
+  }, outer);
 }
 
 /* ---------- purchases ---------- */
@@ -336,9 +397,18 @@ export type RecordPurchase = {
   conversionSource?: string | null;
   evidence: EvidenceStatus;
   occurredAt: Date;
+  /** The provider message this came from. Kept with a USD figure that arrives late. */
+  eventId?: string;
 };
 
-export async function recordPurchase(scope: Scope, input: RecordPurchase, outer?: Tx): Promise<{ purchase: Purchase; created: boolean }> {
+export type PurchaseResult = {
+  purchase: Purchase;
+  created: boolean;
+  /** Set when the report contradicts what is on record. Nothing was changed. */
+  conflict?: string;
+};
+
+export async function recordPurchase(scope: Scope, { eventId, ...input }: RecordPurchase, outer?: Tx): Promise<PurchaseResult> {
   return withWalletLock(
     scope,
     async (tx) => {
@@ -354,11 +424,12 @@ export async function recordPurchase(scope: Scope, input: RecordPurchase, outer?
         );
       if (existing) {
         if (existing.walletId !== scope.walletId) throw new AppError("conflict", "This purchase belongs to another wallet.");
-        if (existing.status !== "pending" || input.status === "pending") return { purchase: existing, created: false };
+        if (existing.status !== "pending") return repeatedReport(tx, scope, existing, { ...input, eventId: eventId ?? input.providerRef });
+        if (input.status === "pending") return { purchase: existing, created: false };
       }
 
       // A pending or declined purchase is recorded, but uses no proceeds.
-      const attribution: AttributionStatus = input.status === "pending" ? "pending" : "unattributed";
+      const attribution = input.status === "declined" ? ("unattributed" as const) : ("pending" as const);
       const [purchase] = existing
         ? await tx
             .update(cardPurchases)
@@ -377,110 +448,75 @@ export async function recordPurchase(scope: Scope, input: RecordPurchase, outer?
             .returning()
         : await tx.insert(cardPurchases).values({ ...scope, ...input, attribution }).returning();
       if (input.status !== "completed") return { purchase: purchase!, created: !existing };
-      return { purchase: await attributePurchase(tx, scope, purchase!), created: !existing };
+      await tx.insert(moneyTrails).values({ ...scope, purchaseId: purchase!.id });
+      await settleCard(tx, scope, purchase!.cardId, { since: purchase!.occurredAt, trigger: "purchase_recorded", recorded: purchase!.id });
+      return { purchase: await purchaseById(tx, purchase!.id), created: !existing };
     },
     outer,
   );
 }
 
-/** Consumes card credit oldest first, following each slice back to the sale behind it. */
-async function attributePurchase(tx: Tx, scope: Scope, purchase: Purchase): Promise<Purchase> {
-  let attribution: AttributionStatus = "unable_to_verify";
-  if (purchase.usdMicro !== null) {
-    const lots = await tx
-      .select({ slice: allocations })
-      .from(allocations)
-      .innerJoin(cardFundings, eq(cardFundings.id, allocations.fundingId))
-      .where(
-        and(
-          inScope(allocations, scope),
-          eq(allocations.kind, "principal"),
-          gt(allocations.heldMicro, 0n),
-          eq(cardFundings.cardId, purchase.cardId),
-          eq(cardFundings.status, "confirmed"),
-          lte(cardFundings.confirmedAt, purchase.occurredAt),
-        ),
-      )
-      .orderBy(asc(cardFundings.confirmedAt), asc(cardFundings.seq), asc(allocations.position));
+/**
+ * Another report about a purchase that already has an outcome. A repeat changes
+ * nothing, a first USD figure prices the purchase, and anything that disagrees
+ * with the record is refused rather than applied over it.
+ */
+async function repeatedReport(tx: Tx, scope: Scope, existing: Purchase, input: RecordPurchase & { eventId: string }): Promise<PurchaseResult> {
+  const unchanged = { purchase: existing, created: false };
+  if (input.status === "pending") return unchanged; // An older report that arrived late.
+  if (input.status !== existing.status) return { ...unchanged, conflict: `reported as ${input.status} after it was ${existing.status}` };
+  if (input.amountMinor !== existing.amountMinor || input.currency !== existing.currency) return { ...unchanged, conflict: "reported again with a different amount" };
+  if (existing.status === "declined" || input.usdMicro === null) return unchanged;
+  return pricePurchase(scope, { ...input, purchaseId: existing.id, usdMicro: input.usdMicro }, tx);
+}
 
-    let left = purchase.usdMicro;
-    let attributed = 0n;
-    for (const { slice } of lots) {
-      if (left === 0n) break;
-      const take = minBig(left, slice.heldMicro);
-      left -= take;
-      if (slice.saleProceedsId) attributed += take;
-      await post(tx, scope, {
-        type: "consume",
-        amountMicro: take,
-        saleProceedsId: slice.saleProceedsId,
-        allocationId: slice.id,
-        fundingId: slice.fundingId,
+export type PricePurchase = Pick<RecordPurchase, "provider" | "exchangeRate" | "conversionFeeMicro" | "conversionSource" | "evidence" | "occurredAt"> & {
+  purchaseId: string;
+  usdMicro: bigint;
+  eventId: string;
+};
+
+/**
+ * Applies a USD figure the provider supplied after an unpriced purchase
+ * completed. The credit set aside for it goes back, as of the purchase's own
+ * time, and is matched again now that the cost is known. A figure can be
+ * supplied once; it is never replaced and never worked out here.
+ */
+export async function pricePurchase(scope: Scope, input: PricePurchase, outer?: Tx): Promise<PurchaseResult> {
+  if (input.usdMicro <= 0n) throw new AppError("validation", "The USD figure must be greater than zero.");
+  return withWalletLock(
+    scope,
+    async (tx) => {
+      const [purchase] = await tx.select().from(cardPurchases).where(and(eq(cardPurchases.id, input.purchaseId), inScope(cardPurchases, scope)));
+      if (!purchase) throw notFound("purchase");
+      const unchanged = { purchase, created: false };
+      if (purchase.status === "pending") throw new AppError("conflict", "This purchase hasn't settled yet, so its USD figure can't be applied.");
+      if (purchase.status === "declined") return { ...unchanged, conflict: "given a USD figure after it was declined" };
+      if (purchase.usdMicro !== null) return purchase.usdMicro === input.usdMicro ? unchanged : { ...unchanged, conflict: "reported again with a different USD figure" };
+
+      const price = { usdMicro: input.usdMicro, exchangeRate: input.exchangeRate ?? null, conversionFeeMicro: input.conversionFeeMicro ?? null };
+      await tx.insert(purchaseConversions).values({
+        ...scope,
+        ...price,
         purchaseId: purchase.id,
-        occurredAt: purchase.occurredAt,
-        idempotencyKey: `consume:${purchase.id}:${slice.id}`,
+        provider: input.provider,
+        providerRef: input.eventId,
+        source: input.conversionSource ?? null,
+        evidence: input.evidence,
+        occurredAt: input.occurredAt,
       });
-    }
-    attribution = attributed === 0n ? "unattributed" : attributed === purchase.usdMicro ? "attributed" : "partial";
-  }
-  const [updated] = await tx.update(cardPurchases).set({ attribution }).where(eq(cardPurchases.id, purchase.id)).returning();
-  await tx.insert(moneyTrails).values({ ...scope, purchaseId: purchase.id });
-  return updated!;
+      await tx.update(cardPurchases).set({ ...price, conversionSource: input.conversionSource ?? null }).where(eq(cardPurchases.id, purchase.id));
+      // Purchases from as far back as the released credit may have a claim on it.
+      const creditFrom = await putBack(tx, scope, { purchaseId: purchase.id }, { at: purchase.occurredAt, key: "priced" });
+      const since = creditFrom && creditFrom < purchase.occurredAt ? creditFrom : purchase.occurredAt;
+      await settleCard(tx, scope, purchase.cardId, { since, trigger: "purchase_priced", recorded: purchase.id });
+      return { purchase: await purchaseById(tx, purchase.id), created: false };
+    },
+    outer,
+  );
 }
 
 /* ---------- refunds and reversals ---------- */
-
-/** What is left of each consumption after earlier restorations, in the order it was consumed. */
-async function openConsumption(tx: Tx, scope: Scope, purchaseId: string) {
-  const consumed = await tx
-    .select()
-    .from(ledgerEntries)
-    .where(and(eq(ledgerEntries.walletId, scope.walletId), eq(ledgerEntries.purchaseId, purchaseId), eq(ledgerEntries.type, "consume")))
-    .orderBy(asc(ledgerEntries.seq));
-  const restored = await tx
-    .select({ reversesId: ledgerEntries.reversesId, total: sql<string>`sum(${ledgerEntries.amountMicro})` })
-    .from(ledgerEntries)
-    .where(and(eq(ledgerEntries.walletId, scope.walletId), eq(ledgerEntries.purchaseId, purchaseId), eq(ledgerEntries.type, "restore")))
-    .groupBy(ledgerEntries.reversesId);
-  const byId = new Map(restored.map((r) => [r.reversesId, BigInt(r.total)]));
-  return consumed.map((entry) => ({ entry, left: entry.amountMicro - (byId.get(entry.id) ?? 0n) })).filter((c) => c.left > 0n);
-}
-
-/** Returns up to `amount` to the exact slices the purchase used, first consumed first restored. */
-async function planRestore(tx: Tx, scope: Scope, purchaseId: string, amount: bigint) {
-  const plan: { entry: typeof ledgerEntries.$inferSelect; take: bigint }[] = [];
-  let left = amount;
-  for (const c of await openConsumption(tx, scope, purchaseId)) {
-    if (left === 0n) break;
-    const take = minBig(left, c.left);
-    left -= take;
-    plan.push({ entry: c.entry, take });
-  }
-  return { plan, total: amount - left };
-}
-
-async function applyRestore(
-  tx: Tx,
-  scope: Scope,
-  plan: Awaited<ReturnType<typeof planRestore>>["plan"],
-  source: { refundId?: string; reversalId?: string; purchaseId: string; at: Date },
-) {
-  for (const { entry, take } of plan) {
-    await post(tx, scope, {
-      type: "restore",
-      amountMicro: take,
-      saleProceedsId: entry.saleProceedsId,
-      allocationId: entry.allocationId,
-      fundingId: entry.fundingId,
-      purchaseId: source.purchaseId,
-      refundId: source.refundId,
-      reversalId: source.reversalId,
-      reversesId: entry.id,
-      occurredAt: source.at,
-      idempotencyKey: `restore:${source.refundId ?? source.reversalId}:${entry.id}`,
-    });
-  }
-}
 
 async function refundablePurchase(tx: Tx, scope: Scope, purchaseId: string) {
   const [purchase] = await tx.select().from(cardPurchases).where(and(eq(cardPurchases.id, purchaseId), inScope(cardPurchases, scope)));
@@ -538,6 +574,8 @@ export async function recordRefund(scope: Scope, input: RecordRefund, outer?: Tx
           : await planRestore(tx, scope, purchase.id, input.usdMicro);
       const [refund] = await tx.insert(refunds).values({ ...scope, ...input, restoredMicro: total }).returning();
       await applyRestore(tx, scope, plan, { refundId: refund!.id, purchaseId: purchase.id, at: input.occurredAt });
+      // Purchases made after the refund may already be on record.
+      if (total > 0n) await settleCard(tx, scope, purchase.cardId, { since: input.occurredAt, trigger: "refund_recorded" });
       return { refund: refund!, created: true };
     },
     outer,
@@ -573,6 +611,9 @@ export async function reversePurchase(scope: Scope, input: ReversalSource & { pu
         .values({ ...scope, ...input, amountMicro: usdLeft, restoredMicro: total })
         .returning();
       await applyRestore(tx, scope, plan, { reversalId: reversal!.id, purchaseId: purchase.id, at: input.occurredAt });
+      // An unpriced purchase that never happened needs none of the credit set aside for it.
+      const released = purchase.usdMicro === null && (await putBack(tx, scope, { purchaseId: purchase.id }, { at: input.occurredAt, key: reversal!.id, reversalId: reversal!.id }));
+      if (total > 0n || released) await settleCard(tx, scope, purchase.cardId, { since: input.occurredAt, trigger: "purchase_reversed" });
       return { reversal: reversal!, created: true };
     },
     outer,
@@ -581,7 +622,9 @@ export async function reversePurchase(scope: Scope, input: ReversalSource & { pu
 
 /**
  * The provider took back a card load and returned the USDC. Only credit that
- * hasn't been spent can come back, newest slices first. Fees stay spent.
+ * hasn't been spent can come back, newest slices first. Fees stay spent. When
+ * the amount reaches into credit set aside for an unpriced purchase, that part
+ * evidently wasn't used by it.
  */
 export async function reverseFunding(scope: Scope, input: ReversalSource & { fundingId: string; amountMicro: bigint }, outer?: Tx) {
   if (input.amountMicro <= 0n) throw new AppError("validation", "Enter an amount greater than zero.");
@@ -596,9 +639,9 @@ export async function reverseFunding(scope: Scope, input: ReversalSource & { fun
         .select({ slice: allocations, commitId: ledgerEntries.id })
         .from(allocations)
         .innerJoin(ledgerEntries, and(eq(ledgerEntries.allocationId, allocations.id), eq(ledgerEntries.type, "commit")))
-        .where(and(eq(allocations.fundingId, funding.id), inScope(allocations, scope), gt(allocations.heldMicro, 0n)))
+        .where(and(eq(allocations.fundingId, funding.id), inScope(allocations, scope), or(gt(allocations.heldMicro, 0n), gt(allocations.setAsideMicro, 0n))))
         .orderBy(desc(allocations.position));
-      if (input.amountMicro > sumBig(slices.map((s) => s.slice.heldMicro))) {
+      if (input.amountMicro > sumBig(slices.map((s) => s.slice.heldMicro + s.slice.setAsideMicro))) {
         throw new AppError("conflict", "The reversal is more than the unspent part of this funding.");
       }
       const [reversal] = await tx
@@ -606,10 +649,19 @@ export async function reverseFunding(scope: Scope, input: ReversalSource & { fun
         .values({ ...scope, ...input, restoredMicro: input.amountMicro })
         .returning();
       let left = input.amountMicro;
-      for (const { slice, commitId } of slices) {
-        if (left === 0n) break;
-        const take = minBig(left, slice.heldMicro);
-        left -= take;
+      const takes = slices.map(({ slice, commitId }) => {
+        const held = minBig(left, slice.heldMicro);
+        left -= held;
+        return { slice, commitId, held, aside: 0n };
+      });
+      for (const t of takes) {
+        t.aside = minBig(left, t.slice.setAsideMicro);
+        left -= t.aside;
+      }
+      for (const { slice, commitId, held, aside } of takes) {
+        const take = held + aside;
+        if (take === 0n) continue;
+        if (aside > 0n) await putBack(tx, scope, { allocationId: slice.id }, { at: input.occurredAt, key: reversal!.id, reversalId: reversal!.id, amount: aside });
         await post(tx, scope, {
           type: "return",
           amountMicro: take,

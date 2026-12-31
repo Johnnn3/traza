@@ -8,8 +8,10 @@ import { AppError, notFound } from "../errors";
 import { beginFunding, confirmFunding, recordSaleProceeds } from "../money-trail/engine";
 import { scopeOf, withWalletLock, type Scope } from "../money-trail/ledger";
 import { ingestPaymentEvent, type PaymentEvent } from "../payments/events";
+import { reconcileWallet, tryReconcile } from "../wallet/reconcile";
 import { CARD_BALANCE, DEMO_FEE, DEMO_MERCHANTS, USDC, type DemoMerchant } from "./data";
-import { credit, debit } from "./holdings";
+import { balances, credit, debit } from "./holdings";
+import { submitOnce } from "./operations";
 import { valueMicro } from "./trading-provider";
 import { requireDemo } from "./workspace";
 
@@ -18,6 +20,9 @@ const PROVIDER = "demo-cards";
 const newRef = (kind: string) => `SAMPLE-${kind}-${randomBytes(10).toString("hex")}`;
 
 const event = (cardRef: string, at: Date) => ({ eventId: `evt-${randomUUID()}`, provider: PROVIDER, environment: "demo" as const, cardRef, occurredAt: at.toISOString() });
+
+/** What the demo card provider reports about a merchant's USD price. usdRate is micro-USD per minor unit, so dividing by 10^4 gives USD per whole unit. */
+const conversionOf = (merchant: DemoMerchant) => ({ exchangeRate: unitsToDecimal(merchant.usdRate, 4), conversionSource: "Demo card provider (sample rate)" });
 
 function purchaseEvent(cardRef: string, merchant: DemoMerchant, amountMinor: bigint, at: Date, declined = false): PaymentEvent {
   const foreign = merchant.currency !== "USD";
@@ -30,9 +35,7 @@ function purchaseEvent(cardRef: string, merchant: DemoMerchant, amountMinor: big
       amountMinor: `${amountMinor}`,
       currency: merchant.currency,
       usdMicro: merchant.reportsUsd ? `${amountMinor * merchant.usdRate}` : null,
-      // usdRate is micro-USD per minor unit, so dividing by 10^4 gives USD per whole unit.
-      exchangeRate: foreign && merchant.reportsUsd ? unitsToDecimal(merchant.usdRate, 4) : null,
-      conversionSource: foreign && merchant.reportsUsd ? "Demo card provider (sample rate)" : null,
+      ...(foreign && merchant.reportsUsd ? conversionOf(merchant) : {}),
     },
   };
 }
@@ -54,6 +57,38 @@ export async function simulatePurchase(session: Session, input: { merchantId: st
   return result;
 }
 
+/** Plays the card provider supplying the USD figure that was missing when the purchase settled. */
+export async function simulatePricing(session: Session, purchaseId: string) {
+  requireDemo(session);
+  const scope = scopeOf(session);
+  await withWalletLock(scope, async (tx) => {
+    const { purchase, merchant } = await purchaseOf(tx, scope, purchaseId);
+    if (!merchant || purchase.usdMicro !== null) throw new AppError("conflict", "This purchase already has a USD figure.");
+    await ingestPaymentEvent(
+      {
+        ...event((await cardOf(tx, scope)).providerRef, new Date()),
+        type: "purchase.priced",
+        price: { purchaseRef: purchase.providerRef, usdMicro: `${purchase.amountMinor * merchant.usdRate}`, ...conversionOf(merchant) },
+      },
+      tx,
+    );
+  });
+}
+
+/** Sends sample USDC out of the demo wallet the way someone might from their wallet app, without telling TRAZA. */
+export async function simulateTransfer(session: Session, amountMicro: bigint) {
+  requireDemo(session);
+  const scope = scopeOf(session);
+  await submitOnce(
+    { ref: newRef("TRANSFER"), walletId: scope.walletId, idempotencyKey: `transfer:${randomUUID()}`, payload: { usdc: `${amountMicro}` }, outcome: "success" },
+    async (tx) => {
+      if (!(await debit(tx, scope.walletId, USDC, amountMicro))) throw new AppError("validation", "The demo wallet doesn't hold that much USDC.", { amount: "You don't have enough USDC." });
+    },
+  );
+  // Nothing above touched the Money Trail. The balance check has to notice it, as it would for a real wallet.
+  return reconcileWallet(scope, "wallet_transfer");
+}
+
 async function cardOf(tx: Tx, scope: Scope) {
   const [card] = await tx.select().from(cards).where(and(eq(cards.walletId, scope.walletId), eq(cards.environment, "demo")));
   if (!card) throw notFound("card");
@@ -65,7 +100,7 @@ async function purchaseOf(tx: Tx, scope: Scope, id: string) {
   if (!purchase) throw notFound("purchase");
   const merchant = DEMO_MERCHANTS.find((m) => m.name === purchase.merchant);
   const earlier = await tx.select().from(refunds).where(eq(refunds.purchaseId, id));
-  return { purchase, rate: merchant?.usdRate ?? 10_000n, minorLeft: purchase.amountMinor - sumBig(earlier.map((r) => r.amountMinor)) };
+  return { purchase, merchant, rate: merchant?.usdRate ?? 10_000n, minorLeft: purchase.amountMinor - sumBig(earlier.map((r) => r.amountMinor)) };
 }
 
 export async function simulateRefund(session: Session, input: { purchaseId: string; amountMinor: bigint }) {
@@ -178,7 +213,18 @@ export async function loadSampleHistory(session: Session) {
   const fundSample = async (creditMicro: bigint, when: Date) => {
     const feeMicro = DEMO_FEE.flatMicro + mulDiv(creditMicro, DEMO_FEE.bps, 10_000n);
     const card = await db().transaction((tx) => cardOf(tx, scope));
-    const { funding } = await beginFunding(scope, { cardId: card.id, idempotencyKey: `sample-${randomUUID()}`, requestedMicro: creditMicro, estimatedFeeMicro: feeMicro, provider: PROVIDER, initiatedAt: when });
+    // There's no past balance to check, so what the sample wallet holds at this point of the story stands in for it.
+    const attributableMicro = (await balances(db(), scope.walletId))[USDC] ?? 0n;
+    const { funding } = await beginFunding(scope, {
+      cardId: card.id,
+      idempotencyKey: `sample-${randomUUID()}`,
+      requestedMicro: creditMicro,
+      estimatedFeeMicro: feeMicro,
+      provider: PROVIDER,
+      initiatedAt: when,
+      attributableMicro,
+      balanceCheckId: null,
+    });
     await db().transaction(async (tx) => {
       await debit(tx, scope.walletId, USDC, creditMicro + feeMicro);
       await credit(tx, scope.walletId, CARD_BALANCE, creditMicro);
@@ -202,11 +248,13 @@ export async function loadSampleHistory(session: Session) {
   await fundSample(140_000_000n, at(2, 9));
   await buySample("kettle", at(2, 18));
   const jacket = await buySample("harbor", at(3, 13));
+  // No USD figure, so the credit left at this point is set aside. The next funding isn't affected.
+  await buySample("adunni", at(3, 20));
   await sellSample("demo-mint-sol", 1_100_000_000n, at(4, 11));
-  await fundSample(120_000_000n, at(5, 10));
+  await fundSample(160_000_000n, at(5, 10));
   await buySample("atelier", at(6, 16));
-  await buySample("adunni", at(6, 20));
   await buySample("lumen", at(7, 12), 9_900n);
   await simulateRefund(session, { purchaseId: jacket, amountMinor: 2_600n });
   await refreshCard(scope);
+  await tryReconcile(scope, "sample_history");
 }

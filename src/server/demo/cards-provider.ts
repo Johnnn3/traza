@@ -59,12 +59,13 @@ export class DemoCardsProvider implements CardsProvider {
     const [creditedMicro, feeMicro] = [BigInt(creditText), BigInt(feeText)];
     const age = Date.now() - op.submittedAt.getTime();
     const wait = op.outcome === "uncertain" ? UNCERTAIN_FOR : SETTLES_AFTER;
-    if (age < wait) return { state: op.outcome === "uncertain" ? "unknown" : "processing" };
+    const { ref } = op;
+    if (age < wait) return { ref, state: op.outcome === "uncertain" ? "unknown" : "processing" };
     if (op.outcome === "fail") {
       await settleOnce(op.ref, (tx) => credit(tx, op.walletId, USDC, creditedMicro + feeMicro));
-      return { state: "failed", reason: "The simulated card load was declined. Your sample USDC was returned." };
+      return { ref, state: "failed", reason: "The simulated card load was declined. Your sample USDC was returned." };
     }
     await settleOnce(op.ref, (tx) => credit(tx, op.walletId, CARD_BALANCE, creditedMicro));
-    return { state: "confirmed", at: after(op.submittedAt, wait), creditedMicro, feeMicro };
+    return { ref, state: "confirmed", at: after(op.submittedAt, wait), creditedMicro, feeMicro };
   }
 }

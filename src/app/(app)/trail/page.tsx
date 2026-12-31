@@ -1,7 +1,7 @@
 import { ChevronRight, Coins, ScrollText, Spline } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ProceedsBar } from "@/components/proceeds-bar";
+import { ProceedsBar, saleBuckets } from "@/components/proceeds-bar";
 import { AttributionBadge, EvidenceBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader, Panel } from "@/components/ui/panel";
@@ -26,7 +26,7 @@ export default async function TrailPage() {
           <div className="min-w-0 flex-1">
             <Link href={`/trail/${t.id}`} className="font-semibold after:absolute after:inset-0">{t.purchase.merchant}</Link>
             <p className="text-sm text-ink-2">
-              {t.sales.length ? `${formatUsd(t.netAttributedMicro)} attributed to ${[...new Set(t.sales.map((s) => s.tokenSymbol))].join(", ")}` : "No sales attributed"}
+              {t.sales.length ? `${formatUsd(t.netAttributedMicro)} attributed to ${[...new Set(t.sales.map((s) => s.tokenSymbol))].join(", ")}` : t.attribution === "pending" ? "Waiting for a card funding to be confirmed" : "No sales attributed"}
             </p>
             <p className="mt-0.5 text-[13px] text-ink-3"><Time at={t.purchase.occurredAt} />{t.receipt && (t.receipt.status === "published" ? ", receipt public" : ", receipt private")}</p>
             <div className="mt-2 sm:hidden"><AttributionBadge status={t.attribution} /></div>
@@ -52,7 +52,7 @@ export default async function TrailPage() {
             </div>
             <EvidenceBadge status={l.evidence} />
           </div>
-          <ProceedsBar buckets={l} total={l.netUsdcMicro} />
+          <ProceedsBar buckets={saleBuckets(l)} total={l.netUsdcMicro} />
         </li>
       ))}
     </ul>

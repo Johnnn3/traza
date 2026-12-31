@@ -9,8 +9,8 @@ export const POST = route(
     limit: { name: "auth.verify", max: 60, windowSeconds: 60 },
     body: z.strictObject({ nonce: z.string().max(64), address: z.string().max(64), signature: z.string().max(120) }),
   },
-  async ({ req, body }) => {
-    const { token } = await verifySignIn({ ...body, browserToken: readCookie(req, challengeCookie()) });
+  async ({ req, body, session }) => {
+    const { token } = await verifySignIn({ ...body, browserToken: readCookie(req, challengeCookie()), replaces: session });
     const headers = new Headers();
     headers.append("set-cookie", setCookie(sessionCookie(), token, SESSION_TTL_MS / 1000));
     headers.append("set-cookie", clearCookie(challengeCookie()));

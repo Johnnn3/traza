@@ -23,7 +23,7 @@ export function overviewFlow(lots: Lot[], trails: Trail[], s: Summary["sales"]) 
   const shops = fold(group(trails.map((t) => [t.purchase.merchant, t.netAttributedMicro])), "Other purchases");
   const listed = sumBig(shops.map(([, v]) => v));
   const older = s.consumed - listed;
-  const onCard = s.allocated + s.consumed;
+  const onCard = s.allocated + s.consumed + s.setAside;
   const node = (id: string, label: string, value: bigint, tone: FlowNode["tone"], href?: string): FlowNode => ({ id, label, sub: formatUsd(value), value, tone, href });
   const kept = (nodes: FlowNode[]) => nodes.filter((n) => n.value > 0n);
 
@@ -31,12 +31,15 @@ export function overviewFlow(lots: Lot[], trails: Trail[], s: Summary["sales"]) 
     node("card", "Card funding", onCard, "funding", "/card"),
     node("fees", "Funding fees", s.fees, "muted"),
     node("reused", "Reused for trades", s.redeployed, "muted", "/trade"),
+    node("left-wallet", "Left the wallet", s.withdrawn, "muted", "/trail"),
     node("reserved", "Reserved", s.reserved, "muted"),
-    node("available", "Not used yet", s.available, "sale", "/card/fund"),
+    node("unverified", "Not verified", s.unverified, "muted", "/trail"),
+    node("unused", "Not used yet", s.unused, "sale", "/card/fund"),
   ]);
   const ends = kept([
     ...shops.map(([name, v], i) => node(`m${i}`, name, v, "purchase", "/trail")),
     node("older", "Earlier purchases", older, "purchase", "/trail"),
+    node("aside", "Set aside", s.setAside, "muted", "/card"),
     node("left", "Left on card", s.allocated, "funding", "/card"),
   ]);
   const columns: FlowColumn[] = [
@@ -45,10 +48,14 @@ export function overviewFlow(lots: Lot[], trails: Trail[], s: Summary["sales"]) 
     { title: "Card funding", nodes: uses },
     ...(ends.length ? [{ title: "Purchases", nodes: ends }] : []),
   ];
+  const endTitle: Record<string, (v: string) => string> = {
+    left: (v) => `${v} attributed to sales and still on the card`,
+    aside: (v) => `${v} that a purchase with no USD figure may have used`,
+  };
   const links: FlowLink[] = [
     ...columns[0]!.nodes.map((n) => ({ from: n.id, to: "usdc", value: n.value, title: `${formatUsd(n.value)} in proceeds from selling ${n.label}` })),
     ...uses.map((n) => ({ from: "usdc", to: n.id, value: n.value, title: `${formatUsd(n.value)} of sale proceeds: ${n.label.toLowerCase()}` })),
-    ...ends.map((n) => ({ from: "card", to: n.id, value: n.value, title: n.id === "left" ? `${formatUsd(n.value)} attributed to sales and still on the card` : `${formatUsd(n.value)} spent at ${n.label}, attributed to sales` })),
+    ...ends.map((n) => ({ from: "card", to: n.id, value: n.value, title: endTitle[n.id]?.(formatUsd(n.value)) ?? `${formatUsd(n.value)} spent at ${n.label}, attributed to sales` })),
   ];
   return { columns, links };
 }

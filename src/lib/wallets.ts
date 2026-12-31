@@ -29,14 +29,34 @@ function subscribe(notify: () => void) {
 /** Wallet Standard wallets in this browser, including ones that load late. */
 export const useSolanaWallets = () => useSyncExternalStore(subscribe, () => snapshot, () => EMPTY);
 
+export const solanaAccounts = (accounts: readonly WalletAccount[]) => accounts.filter((a) => a.chains.some((c) => c.startsWith("solana:")));
+
 export async function connect(wallet: SolanaWallet, silent = false): Promise<WalletAccount | undefined> {
   const { accounts } = await wallet.features["standard:connect"].connect(silent ? { silent } : undefined);
-  return accounts.find((a) => a.chains.some((c) => c.startsWith("solana:")));
+  return solanaAccounts(accounts)[0];
 }
 
+/**
+ * Whether a signed-in page has lost the account its session belongs to.
+ * Sharing a different account means the person switched. Sharing none only
+ * counts once this account was `seen`, because a locked wallet shares none
+ * either.
+ */
+export const accountLost = (shared: readonly { address: string }[], address: string, seen: boolean) =>
+  !shared.some((a) => a.address === address) && (shared.length > 0 || seen);
+
+/** A wallet that can't produce the signature TRAZA needs. The message can be shown as is. */
+export class UnsupportedWalletError extends Error {}
+
 export async function signMessage(wallet: SolanaWallet, account: WalletAccount, message: string): Promise<Uint8Array> {
-  const [output] = await wallet.features["solana:signMessage"].signMessage({ account, message: new TextEncoder().encode(message) });
+  const bytes = new TextEncoder().encode(message);
+  const [output] = await wallet.features["solana:signMessage"].signMessage({ account, message: bytes });
   if (!output) throw new Error("The wallet returned no signature");
+  // The standard lets a wallet change a message before signing it, as hardware wallets do. TRAZA only accepts its exact text.
+  const signed = output.signedMessage;
+  if (signed && (signed.length !== bytes.length || signed.some((b, i) => b !== bytes[i]))) {
+    throw new UnsupportedWalletError(`${wallet.name} changed the message before signing it, so TRAZA can't accept the signature. This can happen with hardware wallets. Try an account that isn't on one.`);
+  }
   return new Uint8Array(output.signature);
 }
 

@@ -19,7 +19,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { ATTRIBUTION_STATUSES, ENVIRONMENTS, EVIDENCE_STATUSES } from "../../lib/evidence";
+import { ATTRIBUTION_STATUSES, BALANCE_CHECK_STATUSES, ENVIRONMENTS, EVIDENCE_STATUSES, SALE_OUTCOMES } from "../../lib/evidence";
 
 /* ---------- column helpers ---------- */
 
@@ -73,9 +73,17 @@ export const ledgerTypeEnum = pgEnum("ledger_entry_type", [
   "consume",
   "restore",
   "return",
+  "withdraw",
+  "set_aside",
+  "put_back",
 ]);
 export const receiptStatusEnum = pgEnum("receipt_status", ["draft", "published", "unpublished"]);
 export const providerEventStatusEnum = pgEnum("provider_event_status", ["received", "processed", "ignored"]);
+export const balanceCheckStatusEnum = pgEnum("balance_check_status", BALANCE_CHECK_STATUSES);
+export const outflowKindEnum = pgEnum("outflow_kind", ["external", "card_funding", "trade"]);
+export const saleOutcomeEnum = pgEnum("sale_outcome", SALE_OUTCOMES);
+export const operationKindEnum = pgEnum("operation_kind", ["trade", "card_funding"]);
+export const operationCheckStatusEnum = pgEnum("operation_check_status", ["scheduled", "settled", "needs_review"]);
 
 /** Demo rows can only hold demo evidence, and live rows can never hold it. */
 const evidenceMatches = (name: string) =>
@@ -219,6 +227,46 @@ export const trades = pgTable(
 );
 
 /**
+ * What each look at Solana concluded about a live sale. Append-only, and a row
+ * is added only when the conclusion changes, so retries don't fill the table.
+ */
+export const saleVerifications = pgTable(
+  "sale_verifications",
+  {
+    id: id(),
+    seq: bigserial("seq", { mode: "bigint" }).notNull(),
+    walletId: uuid("wallet_id").notNull(),
+    environment: environmentEnum("environment").notNull(),
+    tradeId: uuid("trade_id").notNull(),
+    signature: text("signature"),
+    outcome: saleOutcomeEnum("outcome").notNull(),
+    reason: text("reason"),
+    slot: bigint("slot", { mode: "bigint" }),
+    netUsdcMicro: micro("net_usdc_micro"),
+    tokenAmount: baseUnits("token_amount"),
+    /** Names of the swap programs recognised in the transaction. */
+    venues: jsonb("venues").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** The wallet's USDC token accounts that received the proceeds. Balance checks start from them. */
+    usdcAccounts: jsonb("usdc_accounts").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: "sale_verifications_trade_fk",
+      columns: [t.tradeId, t.walletId, t.environment],
+      foreignColumns: [trades.id, trades.walletId, trades.environment],
+    }),
+    index("sale_verifications_trade").on(t.tradeId, t.seq),
+    index("sale_verifications_wallet").on(t.walletId, t.slot),
+    check(
+      "sale_verifications_verified",
+      sql`outcome <> 'verified' or (signature is not null and slot is not null and net_usdc_micro > 0 and token_amount > 0 and jsonb_array_length(usdc_accounts) > 0)`,
+    ),
+    check("sale_verifications_live_only", sql`environment = 'live'`),
+  ],
+);
+
+/**
  * One lot of sale proceeds. The bucket columns are a projection of the ledger:
  * they change only in the same transaction as an appended ledger entry, and
  * they must always add up to the net proceeds.
@@ -246,6 +294,10 @@ export const saleProceeds = pgTable(
     consumedMicro: micro("consumed_micro").notNull(),
     feesMicro: micro("fees_micro").notNull(),
     redeployedMicro: micro("redeployed_micro").notNull(),
+    /** Left the wallet without going through TRAZA. Never becomes available again. */
+    withdrawnMicro: micro("withdrawn_micro").notNull().default(sql`0`),
+    /** Card credit that may have paid for a purchase nobody has priced in USD. */
+    setAsideMicro: micro("set_aside_micro").notNull().default(sql`0`),
     createdAt: createdAt(),
   },
   (t) => [
@@ -257,13 +309,86 @@ export const saleProceeds = pgTable(
     index("sale_proceeds_fifo").on(t.walletId, t.soldAt, t.seq),
     check(
       "sale_proceeds_buckets_non_negative",
-      sql`available_micro >= 0 and reserved_micro >= 0 and allocated_micro >= 0 and consumed_micro >= 0 and fees_micro >= 0 and redeployed_micro >= 0`,
+      sql`available_micro >= 0 and reserved_micro >= 0 and allocated_micro >= 0 and consumed_micro >= 0 and fees_micro >= 0 and redeployed_micro >= 0 and withdrawn_micro >= 0 and set_aside_micro >= 0`,
     ),
     check(
       "sale_proceeds_buckets_balance",
-      sql`net_usdc_micro > 0 and available_micro + reserved_micro + allocated_micro + consumed_micro + fees_micro + redeployed_micro = net_usdc_micro`,
+      sql`net_usdc_micro > 0 and available_micro + reserved_micro + allocated_micro + consumed_micro + fees_micro + redeployed_micro + withdrawn_micro + set_aside_micro = net_usdc_micro`,
     ),
     evidenceMatches("sale_proceeds"),
+  ],
+);
+
+/* ---------- wallet balance reconciliation ---------- */
+
+/**
+ * One reconciliation of the wallet's real USDC balance against its unused sale
+ * proceeds. Append-only: written when a check changes something, backs a card
+ * funding, or reaches a different conclusion from the one before it.
+ */
+export const walletBalanceChecks = pgTable(
+  "wallet_balance_checks",
+  {
+    id: id(),
+    seq: bigserial("seq", { mode: "bigint" }).notNull(),
+    walletId: uuid("wallet_id").notNull(),
+    environment: environmentEnum("environment").notNull(),
+    status: balanceCheckStatusEnum("status").notNull(),
+    reason: text("reason"),
+    /** What asked for the check: a sale, a card funding, the background worker and so on. */
+    trigger: text("trigger").notNull(),
+    source: text("source").notNull(),
+    balanceMicro: micro("balance_micro"),
+    slot: bigint("slot", { mode: "bigint" }),
+    asOf: at("as_of"),
+    /** Unused proceeds from verified sales, before and after this check. */
+    unusedBeforeMicro: micro("unused_before_micro").notNull(),
+    withdrawnMicro: micro("withdrawn_micro").notNull(),
+    unusedAfterMicro: micro("unused_after_micro").notNull(),
+    /** The most a card funding started now may attribute to sales. Zero unless reconciled. */
+    attributableMicro: micro("attributable_micro").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({ name: "wallet_balance_checks_wallet_fk", columns: [t.walletId, t.environment], foreignColumns: [wallets.id, wallets.environment] }),
+    unique("wallet_balance_checks_scope").on(t.id, t.walletId, t.environment),
+    index("wallet_balance_checks_wallet").on(t.walletId, t.seq),
+    check("wallet_balance_checks_amounts", sql`withdrawn_micro >= 0 and unused_after_micro >= 0 and unused_before_micro - withdrawn_micro = unused_after_micro`),
+    check(
+      "wallet_balance_checks_attributable",
+      sql`attributable_micro >= 0 and attributable_micro <= unused_after_micro
+        and (attributable_micro = 0 or (status = 'reconciled' and attributable_micro <= balance_micro))`,
+    ),
+    check("wallet_balance_checks_reconciled", sql`status not in ('reconciled', 'shortfall') or (balance_micro is not null and as_of is not null)`),
+  ],
+);
+
+/** Where monitoring of one wallet has got to. The latest result only; the history is in wallet_balance_checks. */
+export const walletMonitors = pgTable(
+  "wallet_monitors",
+  {
+    walletId: uuid("wallet_id").primaryKey(),
+    environment: environmentEnum("environment").notNull(),
+    status: balanceCheckStatusEnum("status").notNull(),
+    reason: text("reason"),
+    balanceMicro: micro("balance_micro"),
+    asOf: at("as_of"),
+    attributableMicro: micro("attributable_micro").notNull(),
+    /** The balance source's own bookmark: which movements it has already reported. */
+    cursor: jsonb("cursor").$type<object>(),
+    failures: integer("failures").notNull().default(0),
+    checkedAt: at("checked_at").notNull(),
+    reconciledAt: at("reconciled_at"),
+    lastCheckId: uuid("last_check_id"),
+  },
+  (t) => [
+    foreignKey({ name: "wallet_monitors_wallet_fk", columns: [t.walletId, t.environment], foreignColumns: [wallets.id, wallets.environment] }),
+    foreignKey({
+      name: "wallet_monitors_check_fk",
+      columns: [t.lastCheckId, t.walletId, t.environment],
+      foreignColumns: [walletBalanceChecks.id, walletBalanceChecks.walletId, walletBalanceChecks.environment],
+    }),
+    index("wallet_monitors_checked").on(t.checkedAt),
   ],
 );
 
@@ -314,6 +439,8 @@ export const cardFundings = pgTable(
     creditedMicro: micro("credited_micro"),
     actualFeeMicro: micro("actual_fee_micro"),
     returnedMicro: micro("returned_micro").notNull().default(sql`0`),
+    /** The balance check that decided how much of this could be attributed to sales. */
+    balanceCheckId: uuid("balance_check_id"),
     failureReason: text("failure_reason"),
     evidence: evidenceEnum("evidence").notNull().default("pending"),
     initiatedAt: at("initiated_at").notNull(),
@@ -325,6 +452,11 @@ export const cardFundings = pgTable(
     foreignKey({
       columns: [t.cardId, t.walletId, t.environment],
       foreignColumns: [cards.id, cards.walletId, cards.environment],
+    }),
+    foreignKey({
+      name: "card_fundings_balance_check_fk",
+      columns: [t.balanceCheckId, t.walletId, t.environment],
+      foreignColumns: [walletBalanceChecks.id, walletBalanceChecks.walletId, walletBalanceChecks.environment],
     }),
     unique("card_fundings_scope").on(t.id, t.walletId, t.environment),
     unique("card_fundings_idempotency").on(t.walletId, t.idempotencyKey),
@@ -379,6 +511,90 @@ export const cardPurchases = pgTable(
   ],
 );
 
+/**
+ * USDC that left a wallet, as reported by its balance source. Append-only and
+ * unique per movement, so reading the same history twice changes nothing.
+ */
+export const walletOutflows = pgTable(
+  "wallet_outflows",
+  {
+    id: id(),
+    walletId: uuid("wallet_id").notNull(),
+    environment: environmentEnum("environment").notNull(),
+    /** A transaction signature, or the demo ledger's reference. */
+    ref: text("ref").notNull(),
+    kind: outflowKindEnum("kind").notNull(),
+    fundingId: uuid("funding_id"),
+    tradeId: uuid("trade_id"),
+    amountMicro: micro("amount_micro").notNull(),
+    /** Part of it taken from unused sale proceeds. The rest had no recorded sale behind it. */
+    fromProceedsMicro: micro("from_proceeds_micro").notNull(),
+    slot: bigint("slot", { mode: "bigint" }),
+    occurredAt: at("occurred_at").notNull(),
+    balanceCheckId: uuid("balance_check_id").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: "wallet_outflows_check_fk",
+      columns: [t.balanceCheckId, t.walletId, t.environment],
+      foreignColumns: [walletBalanceChecks.id, walletBalanceChecks.walletId, walletBalanceChecks.environment],
+    }),
+    foreignKey({
+      name: "wallet_outflows_funding_fk",
+      columns: [t.fundingId, t.walletId, t.environment],
+      foreignColumns: [cardFundings.id, cardFundings.walletId, cardFundings.environment],
+    }),
+    foreignKey({
+      name: "wallet_outflows_trade_fk",
+      columns: [t.tradeId, t.walletId, t.environment],
+      foreignColumns: [trades.id, trades.walletId, trades.environment],
+    }),
+    unique("wallet_outflows_once").on(t.walletId, t.ref),
+    uniqueIndex("wallet_outflows_funding_once").on(t.fundingId).where(sql`funding_id is not null`),
+    uniqueIndex("wallet_outflows_trade_once").on(t.tradeId).where(sql`trade_id is not null`),
+    check("wallet_outflows_amounts", sql`amount_micro > 0 and from_proceeds_micro >= 0 and from_proceeds_micro <= amount_micro`),
+    check(
+      "wallet_outflows_kind",
+      sql`(kind = 'card_funding') = (funding_id is not null) and (kind = 'trade') = (trade_id is not null) and (kind = 'external' or from_proceeds_micro = 0)`,
+    ),
+  ],
+);
+
+/**
+ * A USD figure that arrived after an unpriced purchase completed. At most one
+ * per purchase, and append-only: the original "no USD" report stays on record.
+ */
+export const purchaseConversions = pgTable(
+  "purchase_conversions",
+  {
+    id: id(),
+    walletId: uuid("wallet_id").notNull(),
+    environment: environmentEnum("environment").notNull(),
+    purchaseId: uuid("purchase_id").notNull().unique(),
+    provider: text("provider").notNull(),
+    /** The provider event that supplied it. */
+    providerRef: text("provider_ref").notNull(),
+    usdMicro: micro("usd_micro").notNull(),
+    exchangeRate: text("exchange_rate"),
+    conversionFeeMicro: micro("conversion_fee_micro"),
+    source: text("source"),
+    evidence: evidenceEnum("evidence").notNull(),
+    occurredAt: at("occurred_at").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: "purchase_conversions_purchase_fk",
+      columns: [t.purchaseId, t.walletId, t.environment],
+      foreignColumns: [cardPurchases.id, cardPurchases.walletId, cardPurchases.environment],
+    }),
+    unique("purchase_conversions_provider_ref").on(t.environment, t.provider, t.providerRef),
+    check("purchase_conversions_amounts", sql`usd_micro > 0 and (conversion_fee_micro is null or conversion_fee_micro >= 0)`),
+    evidenceMatches("purchase_conversions"),
+  ],
+);
+
 /* ---------- Money Trail ---------- */
 
 /**
@@ -400,6 +616,8 @@ export const allocations = pgTable(
     heldMicro: micro("held_micro").notNull(),
     consumedMicro: micro("consumed_micro").notNull(),
     releasedMicro: micro("released_micro").notNull(),
+    /** Held back because a purchase with no USD figure may have used it. */
+    setAsideMicro: micro("set_aside_micro").notNull().default(sql`0`),
     createdAt: createdAt(),
   },
   (t) => [
@@ -416,8 +634,8 @@ export const allocations = pgTable(
     index("allocations_sale").on(t.saleProceedsId),
     check(
       "allocations_balance",
-      sql`amount_micro > 0 and reserved_micro >= 0 and held_micro >= 0 and consumed_micro >= 0 and released_micro >= 0
-        and reserved_micro + held_micro + consumed_micro + released_micro = amount_micro`,
+      sql`amount_micro > 0 and reserved_micro >= 0 and held_micro >= 0 and consumed_micro >= 0 and released_micro >= 0 and set_aside_micro >= 0
+        and reserved_micro + held_micro + consumed_micro + released_micro + set_aside_micro = amount_micro`,
     ),
   ],
 );
@@ -523,6 +741,8 @@ export const ledgerEntries = pgTable(
     tradeId: uuid("trade_id"),
     refundId: uuid("refund_id"),
     reversalId: uuid("reversal_id"),
+    /** The balance check that found the money gone. Set on every withdraw entry and no other. */
+    balanceCheckId: uuid("balance_check_id"),
     /** The entry this one undoes, in whole or in part. */
     reversesId: uuid("reverses_id"),
     idempotencyKey: text("idempotency_key").notNull(),
@@ -561,12 +781,20 @@ export const ledgerEntries = pgTable(
       columns: [t.reversalId, t.walletId, t.environment],
       foreignColumns: [reversals.id, reversals.walletId, reversals.environment],
     }),
+    foreignKey({
+      name: "ledger_entries_balance_check_fk",
+      columns: [t.balanceCheckId, t.walletId, t.environment],
+      foreignColumns: [walletBalanceChecks.id, walletBalanceChecks.walletId, walletBalanceChecks.environment],
+    }),
     unique("ledger_idempotency").on(t.environment, t.idempotencyKey),
     index("ledger_wallet").on(t.walletId, t.seq),
     index("ledger_purchase").on(t.purchaseId),
     index("ledger_reverses").on(t.reversesId),
+    index("ledger_allocation").on(t.allocationId),
     check("ledger_amount", sql`amount_micro > 0`),
-    check("ledger_reversal_link", sql`(type in ('release','restore','return')) = (reverses_id is not null)`),
+    // Compared as text: a migration can't use enum values it added itself.
+    check("ledger_reversal_link", sql`(type::text in ('release','restore','return','put_back')) = (reverses_id is not null)`),
+    check("ledger_withdraw_link", sql`(type::text = 'withdraw') = (balance_check_id is not null)`),
   ],
 );
 
@@ -626,10 +854,15 @@ export const providerEvents = pgTable(
     /** Normalised event. Card credentials are rejected before this is written. */
     payload: jsonb("payload").notNull(),
     status: providerEventStatusEnum("status").notNull().default("received"),
+    /** Why an event was kept on record without being applied. */
+    ignoredReason: text("ignored_reason"),
     receivedAt: at("received_at").notNull().defaultNow(),
     processedAt: at("processed_at"),
   },
-  (t) => [unique("provider_events_once").on(t.environment, t.provider, t.eventId)],
+  (t) => [
+    unique("provider_events_once").on(t.environment, t.provider, t.eventId),
+    check("provider_events_ignored", sql`(status = 'ignored') = (ignored_reason is not null)`),
+  ],
 );
 
 /** Append-only. */
@@ -649,6 +882,47 @@ export const auditLogs = pgTable(
   },
   (t) => [index("audit_wallet").on(t.walletId, t.seq), index("audit_entity").on(t.entityType, t.entityId)],
 );
+
+/* ---------- background work ---------- */
+
+/** The retry schedule of one unfinished operation. Not financial data: losing a row only delays a check. */
+export const operationChecks = pgTable(
+  "operation_checks",
+  {
+    id: id(),
+    kind: operationKindEnum("kind").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    walletId: uuid("wallet_id").notNull(),
+    environment: environmentEnum("environment").notNull(),
+    status: operationCheckStatusEnum("status").notNull().default("scheduled"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: at("next_attempt_at").notNull(),
+    /** While set and in the future, one worker is on it. A crashed worker's claim runs out by itself. */
+    leasedUntil: at("leased_until"),
+    lastAttemptAt: at("last_attempt_at"),
+    /** What the last attempt found, such as "processing" or an error code. Never a provider's raw message. */
+    lastResult: text("last_result"),
+    createdAt: createdAt(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({ name: "operation_checks_wallet_fk", columns: [t.walletId, t.environment], foreignColumns: [wallets.id, wallets.environment] }),
+    unique("operation_checks_entity").on(t.kind, t.entityId),
+    index("operation_checks_due").on(t.status, t.nextAttemptAt),
+    check("operation_checks_attempts", sql`attempts >= 0`),
+  ],
+);
+
+/** The latest run of each background job, for monitoring. */
+export const jobHeartbeats = pgTable("job_heartbeats", {
+  job: text("job").primaryKey(),
+  startedAt: at("started_at").notNull(),
+  finishedAt: at("finished_at"),
+  lastSuccessAt: at("last_success_at"),
+  failures: integer("failures").notNull().default(0),
+  lastError: text("last_error"),
+  result: jsonb("result"),
+});
 
 /* ---------- demo provider state ---------- */
 

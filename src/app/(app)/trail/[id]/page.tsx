@@ -41,11 +41,15 @@ export default async function TrailDetailPage({ params }: PageProps<"/trail/[id]
         action={
           <>
             <AttributionBadge status={t.attribution} />
-            {t.receipt ? <Button asChild><Link href={`/receipts/${t.receipt.id}`}>Open receipt</Link></Button> : t.attributedMicro > 0n && <CreateReceiptButton trailId={t.id} />}
+            {t.receipt ? <Button asChild><Link href={`/receipts/${t.receipt.id}`}>Open receipt</Link></Button> : t.attributedMicro > 0n && t.attribution !== "pending" && <CreateReceiptButton trailId={t.id} />}
           </>
         }
       />
-      {t.attributedMicro === 0n && <Notice tone="warn" className="mb-5">{ATTRIBUTION[t.attribution].short} A receipt needs at least one attributed sale.</Notice>}
+      {t.attribution === "pending" ? (
+        <Notice tone="warn" className="mb-5">A card funding that started before this purchase hasn&apos;t been confirmed yet. TRAZA finishes the attribution, and you can create a receipt, once its outcome is known.</Notice>
+      ) : (
+        t.attributedMicro === 0n && <Notice tone="warn" className="mb-5">{ATTRIBUTION[t.attribution].short} A receipt needs at least one attributed sale.</Notice>
+      )}
       <div className="space-y-5">
         {t.links.length > 0 && (
           <Panel>
@@ -75,7 +79,8 @@ export default async function TrailDetailPage({ params }: PageProps<"/trail/[id]
             <Rows className="border-t px-5">
               <Row label="Purchase in USD">{p.usdMicro === null ? "Not supplied" : formatUsd(p.usdMicro)}</Row>
               <Row label="Attributed to sales">{formatUsd(t.attributedMicro)}</Row>
-              {!!t.unattributedMicro && <Row label="No recorded sale">{formatUsd(t.unattributedMicro)}</Row>}
+              {!!t.unattributedMicro && <Row label={t.attribution === "pending" ? "Not decided yet" : "No recorded sale"}>{formatUsd(t.unattributedMicro)}</Row>}
+              {t.setAsideMicro > 0n && <Row label="Card credit set aside">{formatUsd(t.setAsideMicro)}</Row>}
               {t.returnedUsdMicro > 0n && <Row label="Refunded or reversed">{formatUsd(t.returnedUsdMicro)}</Row>}
               <Row label="Attributed now" strong>{formatUsd(t.netAttributedMicro)}</Row>
             </Rows>

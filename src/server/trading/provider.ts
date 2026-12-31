@@ -1,5 +1,8 @@
 import type { Environment } from "@/lib/evidence";
 
+/** Statuses of a trade whose outcome isn't final yet. */
+export const TRADE_IN_FLIGHT = ["signed", "submitted", "confirmed"] as const;
+
 export type TokenInfo = {
   mint: string;
   symbol: string;
@@ -29,13 +32,23 @@ export type TradeOrder = {
   quotedUsdcMicro: bigint;
 };
 
+/**
+ * What the provider knows the order by. Adapters should include it in every
+ * answer: when the response to a submission is lost, this is the only way TRAZA
+ * learns the transaction signature, and a live sale can't be verified without it.
+ */
+export type OrderReferences = { ref?: string; signature?: string };
+
 export type TradeState =
   /** The provider is certain it never received this order. */
   | { state: "not_found" }
-  | { state: "submitted" }
-  | { state: "confirmed"; at: Date }
-  | { state: "finalized"; at: Date; netUsdcMicro: bigint; tokenAmount: bigint }
-  | { state: "failed"; reason: string };
+  | (OrderReferences &
+      (
+        | { state: "submitted" }
+        | { state: "confirmed"; at: Date }
+        | { state: "finalized"; at: Date; netUsdcMicro: bigint; tokenAmount: bigint }
+        | { state: "failed"; reason: string }
+      ));
 
 export type Preparation =
   /** The user's wallet must sign this base64 transaction before submission. */

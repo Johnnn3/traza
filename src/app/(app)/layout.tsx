@@ -8,6 +8,7 @@ import { config } from "@/server/config";
 import { scopeOf } from "@/server/money-trail/ledger";
 import { getActivity } from "@/server/money-trail/queries";
 import { pendingOperations } from "@/server/operations";
+import { isConnected } from "@/server/providers";
 import { requireSession } from "@/server/session";
 
 const DESCRIPTION = { demo: "Sample data only", sandbox: "Provider test data", live: "Your real wallet" };
@@ -19,6 +20,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const enabled = config().environments;
   const options: EnvironmentOption[] = ENVIRONMENTS.map((value) => {
     if (!enabled.includes(value)) return { value, enabled: false, reason: "Not set up on this server" };
+    if (value === "sandbox" && !isConnected(value).trading && !isConnected(value).cards) return { value, enabled: false, reason: "Not connected to a provider yet" };
     if (value !== "demo" && !session.hasVerifiedWallet) return { value, enabled: false, reason: "Sign in with a Solana wallet to use this" };
     return { value, enabled: true, reason: DESCRIPTION[value] };
   });

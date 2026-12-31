@@ -17,7 +17,7 @@ export const EVIDENCE: Record<EvidenceStatus, { label: string; short: string; de
     label: "Verified on Solana",
     short: "TRAZA checked this transaction on Solana.",
     detail:
-      "TRAZA looked up the finalized transaction through its own Solana connection and confirmed the wallet, the token sold and the net USDC received.",
+      "TRAZA looked up the finalized transaction through its own Solana connection. It confirmed that this wallet signed it, that it swapped the token on a known exchange, and how much USDC the wallet received.",
   },
   confirmed_vibed: {
     label: "Confirmed by Vibed",
@@ -62,16 +62,24 @@ export const EVIDENCE_BY_ENVIRONMENT: Record<Environment, readonly EvidenceStatu
 
 export const ENVIRONMENT_LABEL: Record<Environment, string> = { demo: "Demo", sandbox: "Sandbox", live: "Live" };
 
+/** How a look at a live sale on Solana can end. Only "verified" supports a claim. */
+export const SALE_OUTCOMES = ["verified", "rejected", "ambiguous", "incomplete", "unavailable"] as const;
+export type SaleOutcome = (typeof SALE_OUTCOMES)[number];
+
+/** How a comparison of a wallet with its recorded proceeds can end. Only "reconciled" allows attribution. */
+export const BALANCE_CHECK_STATUSES = ["reconciled", "shortfall", "incomplete", "unavailable"] as const;
+export type BalanceCheckStatus = (typeof BALANCE_CHECK_STATUSES)[number];
+
 export const ATTRIBUTION_STATUSES = ["pending", "attributed", "partial", "unattributed", "unable_to_verify"] as const;
 export type AttributionStatus = (typeof ATTRIBUTION_STATUSES)[number];
 
 export const ATTRIBUTION: Record<AttributionStatus, { label: string; short: string }> = {
-  pending: { label: "Awaiting settlement", short: "Attribution happens once the purchase settles." },
+  pending: { label: "Pending", short: "Not decided yet. It waits for the purchase to settle, or for a card funding to be confirmed." },
   attributed: { label: "Fully attributed", short: "The whole purchase is attributed to recorded sale proceeds." },
   partial: { label: "Partly attributed", short: "Only part of this purchase matches recorded sale proceeds." },
   unattributed: { label: "Not attributed", short: "No recorded sale proceeds match this purchase." },
   unable_to_verify: {
     label: "Can't attribute",
-    short: "The provider didn't supply a USD equivalent, so no proceeds were used.",
+    short: "The provider didn't supply a USD equivalent, so no proceeds are attributed to it.",
   },
 };

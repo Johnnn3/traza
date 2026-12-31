@@ -1,4 +1,5 @@
-import type { AttributionStatus, Environment, EvidenceStatus } from "@/lib/evidence";
+import { EVIDENCE_BY_ENVIRONMENT, type AttributionStatus, type Environment, type EvidenceStatus } from "@/lib/evidence";
+import { ELIGIBLE_SALE_EVIDENCE } from "../money-trail/engine";
 import type { Trail } from "../money-trail/queries";
 
 export const PRIVACY_FIELDS = ["showMerchant", "showAmounts", "showTokenAmount", "showExactTimes", "showFees", "showWalletAddress", "showSignatures"] as const;
@@ -58,6 +59,20 @@ export type PublicReceipt = {
 };
 
 /**
+ * The database already keeps environments apart and unverified sales out of
+ * attributions. A receipt is what strangers rely on, so it checks both again
+ * and refuses to be shown rather than mix sample records with live ones.
+ */
+function assertOneEnvironment({ purchase, sales, fundings, refunds, reversals }: Trail) {
+  const { environment } = purchase;
+  const allowed = EVIDENCE_BY_ENVIRONMENT[environment];
+  const foreign = [purchase, ...sales, ...fundings, ...refunds, ...reversals].some((r) => r.environment !== environment || !allowed.includes(r.evidence));
+  if (foreign || sales.some((s) => s.evidence !== ELIGIBLE_SALE_EVIDENCE[environment])) {
+    throw new Error("This receipt refers to records that don't belong in its environment");
+  }
+}
+
+/**
  * Builds the public view by copying allowed fields one at a time. Never spread
  * a database row here: a column added later must not become public by accident.
  */
@@ -70,6 +85,7 @@ export function toPublicReceipt(input: {
   privacy: Privacy;
 }): PublicReceipt {
   const { trail, privacy: p } = input;
+  assertOneEnvironment(trail);
   const { purchase } = trail;
   const time = (d: Date) => (p.showExactTimes ? d.toISOString() : d.toISOString().slice(0, 10));
   const saleKey = new Map(trail.sales.map((s, i) => [s.id, `s${i + 1}`]));

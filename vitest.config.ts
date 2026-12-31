@@ -12,7 +12,8 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     globalSetup: "./tests/helpers/global-setup.ts",
-    env: { APP_URL: "http://localhost:3000", ENABLED_ENVIRONMENTS: "demo,live" },
+    // The product's default. Tests that need another environment switch it on themselves, as an operator would.
+    env: { APP_URL: "http://localhost:3000", ENABLED_ENVIRONMENTS: "demo" },
     testTimeout: 20_000,
     hookTimeout: 60_000,
   },

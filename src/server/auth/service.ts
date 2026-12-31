@@ -45,8 +45,9 @@ export async function createSignInChallenge(address: string, now = new Date()) {
   return { nonce, message, browserToken, expiresAt };
 }
 
+/** `replaces` is the session this browser already has, if any. It ends when the new one starts. */
 export async function verifySignIn(
-  input: { nonce: string; address: string; signature: string; browserToken: string | undefined },
+  input: { nonce: string; address: string; signature: string; browserToken: string | undefined; replaces?: Session | null },
   now = new Date(),
 ) {
   requireEnabled("live");
@@ -84,25 +85,34 @@ export async function verifySignIn(
       // Re-read: a simultaneous first sign-in may have created the wallet.
       [wallet] = await tx.select().from(wallets).where(and(eq(wallets.environment, "live"), eq(wallets.address, input.address)));
     }
-    return openSession(tx, { userId: wallet!.userId, walletId: wallet!.id, environment: "live" }, "auth.signed_in", now);
+    return openSession(tx, { userId: wallet!.userId, walletId: wallet!.id, environment: "live" }, { action: "auth.signed_in", now, replaces: input.replaces });
   });
 }
 
 /* ---------- demo ---------- */
 
 /** Starts an anonymous demo workspace. It proves nothing about any wallet and can never leave the demo. */
-export async function startDemoSession(now = new Date()) {
+export async function startDemoSession(replaces?: Session | null, now = new Date()) {
   requireEnabled("demo");
   return db().transaction(async (tx) => {
     const [user] = await tx.insert(users).values({}).returning();
     const wallet = await provisionDemoWallet(tx, user!.id);
-    return openSession(tx, { userId: user!.id, walletId: wallet.id, environment: "demo" }, "auth.demo_started", now);
+    return openSession(tx, { userId: user!.id, walletId: wallet.id, environment: "demo" }, { action: "auth.demo_started", now, replaces });
   });
 }
 
 /* ---------- sessions ---------- */
 
-async function openSession(tx: Tx, who: { userId: string; walletId: string; environment: Environment }, action: string, now: Date) {
+async function openSession(
+  tx: Tx,
+  who: { userId: string; walletId: string; environment: Environment },
+  { action, now, replaces }: { action: string; now: Date; replaces?: Session | null },
+) {
+  // The new cookie overwrites the old one, but a copy of the old token would keep working without this.
+  if (replaces) {
+    await tx.update(sessions).set({ revokedAt: now }).where(and(eq(sessions.id, replaces.id), isNull(sessions.revokedAt)));
+    await audit(tx, { action: "auth.session_replaced", userId: replaces.userId, walletId: replaces.walletId, environment: replaces.environment });
+  }
   const token = randomToken();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
   await tx.insert(sessions).values({ ...who, tokenHash: sha256(token), expiresAt });
@@ -143,7 +153,12 @@ export async function switchEnvironment(session: Session, environment: Environme
       .from(wallets)
       .where(and(eq(wallets.userId, session.userId), eq(wallets.environment, environment), isNull(wallets.retiredAt)));
     if (!wallet && environment === "demo") wallet = await provisionDemoWallet(tx, session.userId);
-    if (!wallet) throw new AppError("forbidden", "Sign in with a Solana wallet to use this environment.");
+    if (!wallet) {
+      // Signing in is what creates a live wallet. Nothing creates a sandbox one until a provider defines what that is.
+      throw environment === "live"
+        ? new AppError("forbidden", "Sign in with a Solana wallet to use the Live environment.")
+        : new AppError("provider_unavailable", "The Sandbox environment isn't connected to a provider yet.");
+    }
     await tx.update(sessions).set({ environment, walletId: wallet.id }).where(eq(sessions.id, session.id));
     await audit(tx, { action: "session.environment_changed", userId: session.userId, walletId: wallet.id, environment, detail: { from: session.environment } });
   });

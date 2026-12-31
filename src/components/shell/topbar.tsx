@@ -9,7 +9,7 @@ import { api, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { ENVIRONMENT_LABEL, type Environment } from "@/lib/evidence";
 import { shortAddress } from "@/lib/labels";
-import { connect, useSolanaWallets, WALLET_KEY } from "@/lib/wallets";
+import { accountLost, connect, solanaAccounts, useSolanaWallets, WALLET_KEY, type SolanaWallet } from "@/lib/wallets";
 import { StatusBadge } from "../ui/badge";
 import { Time } from "../ui/time";
 import { useToast } from "../ui/toast";
@@ -138,7 +138,10 @@ export function PendingSync({ pending }: { pending: number }) {
   return null;
 }
 
-/** Signs out when the wallet behind a live session disconnects or switches account. */
+/**
+ * Signs out when the wallet behind a live session disconnects or switches
+ * account, including a switch made while TRAZA was closed.
+ */
 export function WalletWatcher({ address }: { address: string }) {
   const wallets = useSolanaWallets();
   const seen = useRef(false);
@@ -146,9 +149,10 @@ export function WalletWatcher({ address }: { address: string }) {
     const wallet = wallets.find((w) => w.name === localStorage.getItem(WALLET_KEY));
     const events = wallet?.features["standard:events"];
     if (!wallet || !events) return;
-    const check = (accounts: readonly { address: string }[]) => {
-      if (accounts.some((a) => a.address === address)) seen.current = true;
-      else if (seen.current) void signOut("?disconnected=1");
+    const check = (accounts: SolanaWallet["accounts"]) => {
+      const shared = solanaAccounts(accounts);
+      if (accountLost(shared, address, seen.current)) void signOut("?disconnected=1");
+      else if (shared.length) seen.current = true;
     };
     const off = events.on("change", ({ accounts }) => accounts && check(accounts));
     connect(wallet, true).then(() => check(wallet.accounts)).catch(() => {});

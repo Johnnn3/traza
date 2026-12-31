@@ -25,6 +25,7 @@ const receiptNumber = () => {
 export async function createReceipt(session: Session, trailId: string) {
   const scope = scopeOf(session);
   const trail = await getTrail(scope, trailId);
+  if (trail.attribution === "pending") throw new AppError("conflict", "TRAZA is still working out which sales this purchase is attributed to. You can create the receipt once that's settled.");
   if (trail.attributedMicro === 0n) throw new AppError("conflict", "A receipt needs at least one sale attributed to the purchase.");
   return withWalletLock(scope, async (tx) => {
     const [existing] = await tx.select().from(receipts).where(and(eq(receipts.trailId, trailId), eq(receipts.walletId, scope.walletId)));

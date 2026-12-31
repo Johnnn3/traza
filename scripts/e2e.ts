@@ -9,8 +9,12 @@ import { chromium, type Browser, type Page } from "playwright-core";
  * Drives the running app in an installed Chrome or Edge.
  *   npm run build && npm start   (in another terminal)
  *   npm run test:e2e [-- --shots <folder>]
+ * Wallet sign-in needs Live, which is off by default. To check it too, start a
+ * second server with ENABLED_ENVIRONMENTS=demo,live and its own APP_URL and
+ * PORT, and put its address in E2E_LIVE_URL.
  */
 const BASE = process.env.APP_URL ?? "http://localhost:3000";
+const LIVE = process.env.E2E_LIVE_URL;
 const shotsArg = process.argv.indexOf("--shots");
 const shots = shotsArg > 0 ? process.argv[shotsArg + 1] : undefined;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -110,7 +114,45 @@ async function demoJourney(browser: Browser) {
   await heading(page, "We couldn't find that page");
 }
 
-async function walletSignIn(browser: Browser) {
+/** What reconciliation looks like to someone using the demo. */
+async function reconciliation(browser: Browser) {
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 850 } })).newPage();
+  watch(page, "reconciliation");
+  await page.goto(`${BASE}/sign-in`);
+  check("a demo-only server offers no wallet sign-in", LIVE === BASE || (await page.getByText("Test Wallet").count()) === 0);
+  await page.getByRole("button", { name: "Open with activity" }).click();
+  await heading(page, "Your Money Trail");
+  const strip = page.getByLabel("Wallet balance check");
+  await strip.getByText("not used yet").waitFor();
+  const before = await strip.innerText();
+  await page.goto(`${BASE}/settings`);
+  await page.getByRole("button", { name: "Simulate a transfer out" }).click();
+  await page.getByLabel("Amount").fill("20");
+  await page.getByRole("button", { name: "Send sample USDC" }).click();
+  await page.getByText("Transfer sent, and noticed by the balance check").first().waitFor();
+  await page.goto(`${BASE}/dashboard`);
+  check("a transfer out lowers the confirmed proceeds", (await strip.innerText()) !== before && (await page.getByText("Left the wallet").count()) > 0);
+  await shot(page, "14-after-transfer");
+  await page.goto(`${BASE}/trail`);
+  await page.getByRole("tab", { name: "Ledger" }).click();
+  await shot(page, "15-ledger-after-transfer");
+  await page.getByRole("tab", { name: "Trails" }).click();
+  await page.getByRole("link", { name: "Adunni Fabrics" }).click();
+  await heading(page, "Adunni Fabrics");
+  check("an unpriced purchase offers no receipt", (await page.getByRole("button", { name: "Create receipt" }).count()) === 0);
+  await shot(page, "16-unpriced-trail");
+  await page.goto(`${BASE}/card`);
+  await page.getByRole("link", { name: "Adunni Fabrics" }).first().click();
+  await page.getByRole("button", { name: "Simulate USD figure" }).click();
+  await shot(page, "17-price-dialog");
+  await page.getByRole("button", { name: "Supply figure" }).click();
+  await page.getByText("USD figure recorded").first().waitFor();
+  await page.getByText("Fully attributed").first().waitFor();
+  check("a late USD figure completes the attribution", true);
+  await shot(page, "18-priced-purchase");
+}
+
+async function walletSignIn(browser: Browser, base: string) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const raw = [...publicKey.export({ format: "der", type: "spki" }).subarray(-32)];
   const context = await browser.newContext({ viewport: { width: 1280, height: 850 } });
@@ -146,7 +188,7 @@ async function walletSignIn(browser: Browser) {
   );
   const page = await context.newPage();
   watch(page, "wallet");
-  await page.goto(`${BASE}/sign-in`);
+  await page.goto(`${base}/sign-in`);
   await page.evaluate(() => ((window as never as { __reject: boolean }).__reject = true));
   await page.getByRole("button", { name: "Test Wallet" }).click();
   await page.getByText("You declined the request in your wallet").waitFor();
@@ -197,14 +239,33 @@ async function sweep(browser: Browser, width: number, theme: "light" | "dark") {
   await visit("", "receipt");
 }
 
-let browser: Browser | undefined;
-for (const channel of ["chrome", "msedge"]) browser ??= await chromium.launch({ channel }).catch(() => undefined);
-if (!browser) throw new Error("Install Google Chrome or Microsoft Edge to run the browser checks.");
-const open = browser;
-const runs = { demoJourney: () => demoJourney(open), walletSignIn: () => walletSignIn(open), desktop: () => sweep(open, 1280, "light"), tablet: () => sweep(open, 820, "light"), mobile: () => sweep(open, 375, "dark") };
-await Promise.all(Object.entries(runs).map(([name, run]) => run().catch((e) => problems.push(`${name}: ${String(e.message).slice(0, 500)}`))));
-await browser.close();
-console.log(`${passed.length} checks passed`);
+async function launch() {
+  for (const channel of ["chrome", "msedge"]) {
+    const browser = await chromium.launch({ channel }).catch(() => undefined);
+    if (browser) return browser;
+  }
+  throw new Error("Install Google Chrome or Microsoft Edge to run the browser checks.");
+}
+const runs: Record<string, (browser: Browser) => Promise<void>> = {
+  demoJourney,
+  reconciliation,
+  ...(LIVE ? { walletSignIn: (b) => walletSignIn(b, LIVE) } : {}),
+  desktop: (b) => sweep(b, 1280, "light"),
+  tablet: (b) => sweep(b, 820, "light"),
+  mobile: (b) => sweep(b, 375, "dark"),
+};
+// Two at a time, each in a browser of its own that is closed afterwards, to keep memory use low.
+const queue = Object.entries(runs);
+const work = async () => {
+  for (let next = queue.shift(); next; next = queue.shift()) {
+    const [name, run] = next;
+    const browser = await launch();
+    await run(browser).catch((e) => problems.push(`${name}: ${String(e.message).slice(0, 500)}`));
+    await browser.close();
+  }
+};
+await Promise.all([work(), work()]);
+console.log(`${passed.length} checks passed${LIVE ? "" : ". Wallet sign-in wasn't checked, because E2E_LIVE_URL isn't set."}`);
 if (problems.length) {
   console.error(`${problems.length} problems:\n- ${problems.join("\n- ")}`);
   process.exit(1);

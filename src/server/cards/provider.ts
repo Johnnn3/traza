@@ -10,14 +10,22 @@ export type FundingQuote = {
   feeDescription: string;
 };
 
+/**
+ * Adapters should include `ref` in every answer, in case the response to the
+ * original request was lost. If the provider reveals the Solana transaction
+ * that took the USDC, that signature is the best reference to use: balance
+ * checks then recognise the debit. Otherwise they match it by exact amount.
+ */
 export type FundingState =
   /** The provider is certain it never received this request. */
   | { state: "not_found" }
-  | { state: "processing" }
-  /** The provider can't say yet. Reservations must stay in place. */
-  | { state: "unknown" }
-  | { state: "confirmed"; at: Date; creditedMicro: bigint; feeMicro: bigint }
-  | { state: "failed"; reason: string };
+  | ({ ref?: string } & (
+      | { state: "processing" }
+      /** The provider can't say yet. Reservations must stay in place. */
+      | { state: "unknown" }
+      | { state: "confirmed"; at: Date; creditedMicro: bigint; feeMicro: bigint }
+      | { state: "failed"; reason: string }
+    ));
 
 export interface CardsProvider {
   readonly id: string;

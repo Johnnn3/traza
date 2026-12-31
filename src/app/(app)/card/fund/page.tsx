@@ -7,7 +7,7 @@ import { Notice, PageHeader, Panel, PanelHeader } from "@/components/ui/panel";
 import { findCard } from "@/server/cards/service";
 import { config } from "@/server/config";
 import { scopeOf } from "@/server/money-trail/ledger";
-import { getSummary, listFundings } from "@/server/money-trail/queries";
+import { listFundings } from "@/server/money-trail/queries";
 import { isConnected, tradingProvider } from "@/server/providers";
 import { requireSession } from "@/server/session";
 
@@ -19,10 +19,9 @@ export default async function FundPage() {
   const header = <PageHeader back={<BackLink href="/card">My Card</BackLink>} title="Add funds to your card" description="Move USDC from your wallet to your card. Your earliest sale proceeds are used first." />;
   const connected = isConnected(session.environment);
   const card = await findCard(scope);
-  if (!connected.cards || !connected.trading || !card) return <>{header}<NotConnected what="Card funding" demo={config().environments.includes("demo")} /></>;
-  const [wallet, summary, fundings] = await Promise.all([
-    tradingProvider(session.environment).getHoldings({ walletId: session.walletId, address: session.address }),
-    getSummary(scope),
+  if (!connected.cards || !card) return <>{header}<NotConnected what="Card funding" demo={config().environments.includes("demo")} /></>;
+  const [wallet, fundings] = await Promise.all([
+    connected.trading ? tradingProvider(session.environment).getHoldings({ walletId: session.walletId, address: session.address }) : null,
     listFundings(scope, 10),
   ]);
   return (
@@ -30,7 +29,7 @@ export default async function FundPage() {
       {header}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
         {card.status === "active" ? (
-          <FundForm walletUsdc={`${wallet.usdcMicro}`} available={`${summary.sales.available}`} isDemo={session.environment === "demo"} />
+          <FundForm walletUsdc={wallet && `${wallet.usdcMicro}`} isDemo={session.environment === "demo"} />
         ) : (
           <Notice tone="warn">Your card is frozen. Unfreeze it on the card page before adding funds.</Notice>
         )}

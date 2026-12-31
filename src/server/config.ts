@@ -5,13 +5,16 @@ import { ENVIRONMENTS, type Environment } from "@/lib/evidence";
 const schema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   APP_URL: z.url().default("http://localhost:3000"),
+  // Sandbox and live have to be switched on deliberately.
   ENABLED_ENVIRONMENTS: z
     .string()
-    .default("demo,live")
+    .default("demo")
     .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean))
     .pipe(z.array(z.enum(ENVIRONMENTS)).min(1)),
   SOLANA_RPC_URL: z.union([z.url(), z.literal("")]).optional(),
   TRUST_PROXY: z.enum(["true", "false"]).default("false"),
+  JOB_SECRET: z.union([z.string().min(32, "must be at least 32 characters"), z.literal("")]).optional(),
+  ALERT_WEBHOOK_URL: z.union([z.url(), z.literal("")]).optional(),
 });
 
 let cached: ReturnType<typeof load> | undefined;
@@ -34,6 +37,9 @@ function load() {
     environments: env.ENABLED_ENVIRONMENTS as Environment[],
     solanaRpcUrl: env.SOLANA_RPC_URL || null,
     trustProxy: env.TRUST_PROXY === "true",
+    /** Null turns the scheduled-job endpoint off. */
+    jobSecret: env.JOB_SECRET || null,
+    alertWebhookUrl: env.ALERT_WEBHOOK_URL || null,
   };
 }
 

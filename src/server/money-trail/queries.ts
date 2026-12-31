@@ -1,12 +1,29 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import type { AttributionStatus, EvidenceStatus } from "@/lib/evidence";
-import { sumBig } from "@/lib/money";
+import type { AttributionStatus, BalanceCheckStatus, EvidenceStatus } from "@/lib/evidence";
+import type { BalanceReason } from "@/lib/labels";
+import { minBig, sumBig } from "@/lib/money";
 import { db, schema } from "../db";
 import { notFound } from "../errors";
+import { ELIGIBLE_SALE_EVIDENCE } from "./engine";
 import type { Scope } from "./ledger";
 
-const { allocations, cardFundings, cardPurchases, ledgerEntries, moneyTrails, receipts, refunds, reversals, saleProceeds, tokens, trades } = schema;
+const {
+  allocations,
+  cardFundings,
+  cardPurchases,
+  ledgerEntries,
+  moneyTrails,
+  purchaseConversions,
+  receipts,
+  refunds,
+  reversals,
+  saleProceeds,
+  saleVerifications,
+  tokens,
+  trades,
+  walletMonitors,
+} = schema;
 
 const inScope = (t: { walletId: AnyPgColumn; environment: AnyPgColumn }, s: Scope) => and(eq(t.walletId, s.walletId), eq(t.environment, s.environment));
 const total = (expr: ReturnType<typeof sql>) => sql<bigint>`coalesce(sum(${expr}), 0)`.mapWith(BigInt);
@@ -14,17 +31,23 @@ const count = () => sql<number>`count(*)`.mapWith(Number);
 
 /** Every figure comes from this wallet's records in this environment. */
 export async function getSummary(scope: Scope) {
+  const verified = eq(saleProceeds.evidence, ELIGIBLE_SALE_EVIDENCE[scope.environment]);
   const [[sales], [fundings], [purchases], [refunded], [reversed], [trails], [receiptCount], [split]] = await Promise.all([
     db()
       .select({
         count: count(),
         net: total(sql`${saleProceeds.netUsdcMicro}`),
-        available: total(sql`${saleProceeds.availableMicro}`),
+        /** Recorded as unused. Whether the wallet still holds it is a separate question, answered by `getWalletCheck`. */
+        unused: total(sql`case when ${verified} then ${saleProceeds.availableMicro} end`),
+        /** From sales TRAZA couldn't verify. Never attributed to anything. */
+        unverified: total(sql`case when ${verified} then 0 else ${saleProceeds.availableMicro} end`),
         reserved: total(sql`${saleProceeds.reservedMicro}`),
         allocated: total(sql`${saleProceeds.allocatedMicro}`),
         consumed: total(sql`${saleProceeds.consumedMicro}`),
         fees: total(sql`${saleProceeds.feesMicro}`),
         redeployed: total(sql`${saleProceeds.redeployedMicro}`),
+        withdrawn: total(sql`${saleProceeds.withdrawnMicro}`),
+        setAside: total(sql`${saleProceeds.setAsideMicro}`),
       })
       .from(saleProceeds)
       .where(inScope(saleProceeds, scope)),
@@ -47,6 +70,8 @@ export async function getSummary(scope: Scope) {
       .select({
         held: total(sql`case when ${allocations.kind} = 'principal' then ${allocations.heldMicro} end`),
         heldUnattributed: total(sql`case when ${allocations.kind} = 'principal' and ${allocations.saleProceedsId} is null then ${allocations.heldMicro} end`),
+        /** Credit that purchases with no USD figure may already have used. */
+        setAside: total(sql`${allocations.setAsideMicro}`),
         spentUnattributed: total(sql`case when ${allocations.kind} = 'principal' and ${allocations.saleProceedsId} is null then ${allocations.consumedMicro} end`),
       })
       .from(allocations)
@@ -62,6 +87,36 @@ export async function getSummary(scope: Scope) {
   };
 }
 export type Summary = Awaited<ReturnType<typeof getSummary>>;
+
+export type WalletCheck = {
+  status: BalanceCheckStatus;
+  reason: BalanceReason | null;
+  /** The last balance that could be read, and when it was true. */
+  balanceMicro: bigint | null;
+  asOf: Date | null;
+  checkedAt: Date;
+  /** Unused proceeds the wallet still held at that check. Null when the check didn't establish that. */
+  confirmedMicro: bigint | null;
+  /** Old enough that the page should ask for a new one. */
+  stale: boolean;
+};
+const CHECK_GOES_STALE_AFTER_MS = 5 * 60_000;
+
+/** The outcome of the latest balance check, for display. A card funding never relies on it: it runs a check of its own. */
+export async function getWalletCheck(scope: Scope, unusedMicro: bigint): Promise<WalletCheck | null> {
+  const [m] = await db().select().from(walletMonitors).where(inScope(walletMonitors, scope));
+  if (!m) return null;
+  return {
+    status: m.status,
+    reason: m.reason as BalanceReason | null,
+    balanceMicro: m.balanceMicro,
+    asOf: m.asOf,
+    checkedAt: m.checkedAt,
+    // Something may have been reserved or spent since the check.
+    confirmedMicro: m.status === "reconciled" ? minBig(m.attributableMicro, unusedMicro) : null,
+    stale: Date.now() - m.checkedAt.getTime() > CHECK_GOES_STALE_AFTER_MS,
+  };
+}
 
 export type Activity = {
   id: string;
@@ -181,6 +236,10 @@ export type Trail = {
   netAttributedMicro: bigint;
   /** USD part of the purchase with no recorded sale behind it, or null when USD is unknown. */
   unattributedMicro: bigint | null;
+  /** Card credit kept out of use because this purchase has no USD figure. */
+  setAsideMicro: bigint;
+  /** Set when the USD figure arrived after the purchase was recorded. */
+  pricedLater: typeof purchaseConversions.$inferSelect | null;
   returnedUsdMicro: bigint;
   links: TrailLink[];
   sales: (typeof saleProceeds.$inferSelect)[];
@@ -193,12 +252,9 @@ export type Trail = {
 async function assemble(scope: Scope, rows: { trail: typeof moneyTrails.$inferSelect; purchase: typeof cardPurchases.$inferSelect }[]): Promise<Trail[]> {
   if (!rows.length) return [];
   const purchaseIds = rows.map((r) => r.purchase.id);
-  const [entries, refundRows, reversalRows, receiptRows] = await Promise.all([
-    db()
-      .select()
-      .from(ledgerEntries)
-      .where(and(inScope(ledgerEntries, scope), inArray(ledgerEntries.purchaseId, purchaseIds), inArray(ledgerEntries.type, ["consume", "restore"])))
-      .orderBy(asc(ledgerEntries.seq)),
+  const [allEntries, conversions, refundRows, reversalRows, receiptRows] = await Promise.all([
+    db().select().from(ledgerEntries).where(and(inScope(ledgerEntries, scope), inArray(ledgerEntries.purchaseId, purchaseIds))).orderBy(asc(ledgerEntries.seq)),
+    db().select().from(purchaseConversions).where(and(inScope(purchaseConversions, scope), inArray(purchaseConversions.purchaseId, purchaseIds))),
     db().select().from(refunds).where(and(inScope(refunds, scope), inArray(refunds.purchaseId, purchaseIds))).orderBy(asc(refunds.occurredAt)),
     db().select().from(reversals).where(and(inScope(reversals, scope), inArray(reversals.purchaseId, purchaseIds))),
     db()
@@ -207,6 +263,7 @@ async function assemble(scope: Scope, rows: { trail: typeof moneyTrails.$inferSe
       .where(and(inScope(receipts, scope), inArray(receipts.trailId, rows.map((r) => r.trail.id))))
       .orderBy(asc(receipts.createdAt)),
   ]);
+  const entries = allEntries.filter((e) => e.type === "consume" || e.type === "restore");
   const saleIds = [...new Set(entries.flatMap((e) => e.saleProceedsId ?? []))];
   const fundingIds = [...new Set(entries.flatMap((e) => e.fundingId ?? []))];
   const [saleRows, fundingRows] = await Promise.all([
@@ -236,6 +293,8 @@ async function assemble(scope: Scope, rows: { trail: typeof moneyTrails.$inferSe
       attributedMicro,
       netAttributedMicro: attributedMicro - sumBig(backed.map((l) => l.restoredMicro)),
       unattributedMicro: purchase.usdMicro === null ? null : purchase.usdMicro - attributedMicro,
+      setAsideMicro: sumBig(allEntries.filter((e) => e.purchaseId === purchase.id).map((e) => (e.type === "set_aside" ? e.amountMicro : e.type === "put_back" ? -e.amountMicro : 0n))),
+      pricedLater: conversions.find((c) => c.purchaseId === purchase.id) ?? null,
       returnedUsdMicro: sumBig([...myRefunds.map((r) => r.usdMicro ?? 0n), ...myReversals.map((r) => r.amountMicro ?? 0n)]),
       links: list,
       sales: saleRows.filter((s) => backed.some((l) => l.saleId === s.id)),
@@ -285,7 +344,14 @@ export async function getTrade(scope: Scope, id: string) {
     .leftJoin(saleProceeds, eq(saleProceeds.tradeId, trades.id))
     .where(and(inScope(trades, scope), eq(trades.id, id)));
   if (!row) throw notFound("trade");
-  return row;
+  // Only live sales are looked up on Solana. The latest look is the one that counts.
+  const [verification] = await db()
+    .select()
+    .from(saleVerifications)
+    .where(and(inScope(saleVerifications, scope), eq(saleVerifications.tradeId, id)))
+    .orderBy(desc(saleVerifications.seq))
+    .limit(1);
+  return { ...row, verification: verification ?? null };
 }
 
 export async function getFunding(scope: Scope, id: string) {

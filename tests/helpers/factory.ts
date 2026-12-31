@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import bs58 from "bs58";
 import { eq } from "drizzle-orm";
 import type { Environment, EvidenceStatus } from "@/lib/evidence";
+import { MAX_MICRO } from "@/lib/money";
 import { db, schema } from "@/server/db";
 import { beginFunding, confirmFunding, recordPurchase, recordSaleProceeds, type RecordPurchase } from "@/server/money-trail/engine";
 import type { Scope } from "@/server/money-trail/ledger";
@@ -61,7 +62,8 @@ export async function makeTrade(w: TestWallet, micro: bigint, at: Date, over: Pa
 export const sell = async (w: TestWallet, micro: bigint, at: Date, over?: Partial<typeof schema.trades.$inferInsert>) =>
   recordSaleProceeds(w.scope, (await makeTrade(w, micro, at, over)).id);
 
-export const begin = (w: TestWallet, micro: bigint, at: Date, over: { fee?: bigint; key?: string } = {}) =>
+/** Funds against all recorded proceeds unless told what a balance check allowed. */
+export const begin = (w: TestWallet, micro: bigint, at: Date, over: { fee?: bigint; key?: string; attributable?: bigint } = {}) =>
   beginFunding(w.scope, {
     cardId: w.cardId,
     idempotencyKey: over.key ?? randomUUID(),
@@ -69,6 +71,8 @@ export const begin = (w: TestWallet, micro: bigint, at: Date, over: { fee?: bigi
     estimatedFeeMicro: over.fee ?? 0n,
     provider: "test",
     initiatedAt: at,
+    attributableMicro: over.attributable ?? MAX_MICRO,
+    balanceCheckId: null,
   });
 
 export async function fund(w: TestWallet, micro: bigint, at: Date, fee = 0n) {
@@ -113,10 +117,12 @@ export const lot = async (id: string) => {
     consumed: s!.consumedMicro,
     fees: s!.feesMicro,
     redeployed: s!.redeployedMicro,
+    withdrawn: s!.withdrawnMicro,
+    setAside: s!.setAsideMicro,
   };
 };
 export const bucket = (over: Partial<Awaited<ReturnType<typeof lot>>>) => ({
-  available: 0n, reserved: 0n, allocated: 0n, consumed: 0n, fees: 0n, redeployed: 0n, ...over,
+  available: 0n, reserved: 0n, allocated: 0n, consumed: 0n, fees: 0n, redeployed: 0n, withdrawn: 0n, setAside: 0n, ...over,
 });
 export const slices = (fundingId: string) =>
   db().select().from(schema.allocations).where(eq(schema.allocations.fundingId, fundingId)).orderBy(schema.allocations.position);

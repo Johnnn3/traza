@@ -7,13 +7,14 @@ import { FlowChart } from "@/components/flow/flow-chart";
 import { ProceedsBar } from "@/components/proceeds-bar";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Notice, PageHeader, Panel, PanelHeader } from "@/components/ui/panel";
+import { WalletStatus } from "@/components/wallet-status";
 import { ENVIRONMENT_LABEL } from "@/lib/evidence";
 import { shortAddress } from "@/lib/labels";
 import { formatUsd } from "@/lib/money";
 import { overviewFlow } from "@/lib/trail-flow";
 import { config } from "@/server/config";
 import { scopeOf } from "@/server/money-trail/ledger";
-import { getActivity, getSummary, listSaleLots, listTrails } from "@/server/money-trail/queries";
+import { getActivity, getSummary, getWalletCheck, listSaleLots, listTrails } from "@/server/money-trail/queries";
 import { isConnected } from "@/server/providers";
 import { requireSession } from "@/server/session";
 
@@ -23,9 +24,10 @@ export default async function DashboardPage() {
   const session = await requireSession();
   const scope = scopeOf(session);
   const [s, activity, lots, trails] = await Promise.all([getSummary(scope), getActivity(scope, 8), listSaleLots(scope), listTrails(scope, 200)]);
+  const check = s.sales.count ? await getWalletCheck(scope, s.sales.unused) : null;
   const connected = isConnected(session.environment).trading;
   const empty = activity.length === 0;
-  const receiptReady = trails.find((t) => t.netAttributedMicro > 0n && !t.receipt);
+  const receiptReady = trails.find((t) => t.netAttributedMicro > 0n && t.attribution !== "pending" && !t.receipt);
   const next =
     s.sales.count === 0
       ? { href: "/trade", label: "Sell a token" }
@@ -37,7 +39,12 @@ export default async function DashboardPage() {
 
   const stats = [
     { label: "Total sale proceeds", value: formatUsd(s.sales.net), note: s.sales.count === 1 ? "From 1 sale" : `From ${s.sales.count} sales` },
-    { label: "Available attributed proceeds", value: formatUsd(s.sales.available), note: "Not used to fund a card yet" },
+    // Recorded as unused isn't enough. The wallet has to have been seen holding it.
+    s.sales.count === 0
+      ? { label: "Available attributed proceeds", value: formatUsd(0n), note: "Not used to fund a card yet" }
+      : check?.confirmedMicro != null
+        ? { label: "Available attributed proceeds", value: formatUsd(check.confirmedMicro), note: "Not used yet, and still in your wallet" }
+        : { label: "Available attributed proceeds", value: "Not confirmed", note: `${formatUsd(s.sales.unused)} recorded as unused` },
     { label: "Total card funding", value: formatUsd(s.fundings.net), note: s.fundings.count === 1 ? "1 card load" : `${s.fundings.count} card loads` },
     {
       label: "Total purchases",
@@ -71,6 +78,13 @@ export default async function DashboardPage() {
         </dl>
       </Panel>
 
+      {s.sales.count > 0 && (
+        <WalletStatus
+          check={check && { status: check.status, reason: check.reason, balance: check.balanceMicro === null ? null : formatUsd(check.balanceMicro), confirmed: check.confirmedMicro === null ? null : formatUsd(check.confirmedMicro), asOf: check.asOf?.toISOString() ?? null }}
+          stale={!check || check.stale}
+        />
+      )}
+
       {empty ? (
         <Panel>
           <EmptyState
@@ -96,7 +110,17 @@ export default async function DashboardPage() {
                 <h3 className="mb-3 text-sm font-semibold">All {formatUsd(s.sales.net)} in sale proceeds, right now</h3>
                 <ProceedsBar
                   total={s.sales.net}
-                  buckets={{ availableMicro: s.sales.available, reservedMicro: s.sales.reserved, allocatedMicro: s.sales.allocated, consumedMicro: s.sales.consumed, feesMicro: s.sales.fees, redeployedMicro: s.sales.redeployed }}
+                  buckets={{
+                    availableMicro: s.sales.unused,
+                    reservedMicro: s.sales.reserved,
+                    allocatedMicro: s.sales.allocated,
+                    setAsideMicro: s.sales.setAside,
+                    consumedMicro: s.sales.consumed,
+                    feesMicro: s.sales.fees,
+                    redeployedMicro: s.sales.redeployed,
+                    withdrawnMicro: s.sales.withdrawn,
+                    unverifiedMicro: s.sales.unverified,
+                  }}
                 />
               </div>
             </Panel>

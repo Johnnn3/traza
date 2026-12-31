@@ -3,11 +3,14 @@ import { and, eq, ne } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { POST as startDemo } from "@/app/api/auth/demo/route";
 import { POST as startFunding } from "@/app/api/card/fundings/route";
+import { POST as quoteFunding } from "@/app/api/card/fundings/quote/route";
 import { POST as syncFundingRoute } from "@/app/api/card/fundings/[id]/sync/route";
 import { POST as freeze } from "@/app/api/card/freeze/route";
 import { POST as purchase } from "@/app/api/demo/purchases/route";
+import { POST as price } from "@/app/api/demo/purchases/[id]/price/route";
 import { POST as refund } from "@/app/api/demo/purchases/[id]/refund/route";
 import { POST as reset } from "@/app/api/demo/reset/route";
+import { POST as transfer } from "@/app/api/demo/transfers/route";
 import { GET as publicReceipt } from "@/app/api/public/receipts/[publicId]/route";
 import { POST as createReceipt } from "@/app/api/receipts/route";
 import { GET as ownReceipt, PATCH as editReceipt } from "@/app/api/receipts/[id]/route";
@@ -16,11 +19,12 @@ import { POST as unpublish } from "@/app/api/receipts/[id]/unpublish/route";
 import { POST as quote } from "@/app/api/trades/route";
 import { POST as confirm } from "@/app/api/trades/[id]/confirm/route";
 import { POST as syncTradeRoute } from "@/app/api/trades/[id]/sync/route";
+import { POST as checkWallet } from "@/app/api/wallet/check/route";
 import { getSession, type Session } from "@/server/auth/service";
 import { findCard } from "@/server/cards/service";
 import { closeDb, db, schema } from "@/server/db";
 import { reconcile, scopeOf, type Scope } from "@/server/money-trail/ledger";
-import { findTrailByPurchase, getActivity, getSummary, listSaleLots, listTrails } from "@/server/money-trail/queries";
+import { findTrailByPurchase, getActivity, getSummary, getWalletCheck, listSaleLots, listTrails } from "@/server/money-trail/queries";
 import { ingestPaymentEvent, type PaymentEvent } from "@/server/payments/events";
 import { Browser } from "./helpers/http";
 
@@ -159,12 +163,67 @@ describe("demo journey", () => {
     const { scope, browser } = await demo(true);
     expect(await reconcile(scope)).toEqual([]);
     const trails = await listTrails(scope);
-    expect(trails.map((t) => t.purchase.merchant)).toEqual(["Lumen Audio", "Adunni Fabrics", "Atelier Nord", "Harbor & Pine Outfitters", "Copper Kettle Coffee"]);
-    expect(trails.find((t) => t.purchase.merchant === "Adunni Fabrics")).toMatchObject({ attribution: "unable_to_verify", attributedMicro: 0n, links: [] });
-    const s = (await getSummary(scope)).sales;
-    expect(s.available + s.reserved + s.allocated + s.consumed + s.fees + s.redeployed).toBe(s.net);
+    expect(trails.map((t) => t.purchase.merchant)).toEqual(["Lumen Audio", "Atelier Nord", "Adunni Fabrics", "Harbor & Pine Outfitters", "Copper Kettle Coffee"]);
     const adunni = trails.find((t) => t.purchase.merchant === "Adunni Fabrics")!;
+    expect(adunni).toMatchObject({ attribution: "unable_to_verify", attributedMicro: 0n, links: [], setAsideMicro: 39_200_000n });
+    // What it may have used came from the first funding. The purchases after it used only the second one.
+    expect(trails.slice(0, 2).map((t) => t.attribution)).toEqual(["attributed", "attributed"]);
+    expect(trails[0]!.fundings.map((f) => f.id)).toEqual(trails[1]!.fundings.map((f) => f.id));
+    const { sales: s, card } = await getSummary(scope);
+    expect(s.unused + s.unverified + s.reserved + s.allocated + s.consumed + s.fees + s.redeployed + s.withdrawn + s.setAside).toBe(s.net);
+    expect([s.setAside, card.setAside, s.withdrawn, s.unverified]).toEqual([39_200_000n, 39_200_000n, 0n, 0n]);
     expect((await browser.call(createReceipt, { trailId: adunni.id })).status).toBe(409);
+  });
+
+  it("prices a purchase that arrived without a USD figure, once", async () => {
+    const { browser, scope } = await demo(true);
+    const find = async () => (await listTrails(scope)).find((t) => t.purchase.merchant === "Adunni Fabrics")!;
+    const { id, purchase: p } = await find();
+    const priced = await Promise.all([1, 2].map(() => browser.call(price, undefined, { params: { id: p.id } })));
+    expect(priced.map((r) => r.status).sort()).toEqual([200, 409]);
+    const after = await find();
+    expect(after).toMatchObject({ id, attribution: "attributed", setAsideMicro: 0n, attributedMicro: after.purchase.usdMicro });
+    expect(after.pricedLater).toMatchObject({ usdMicro: after.purchase.usdMicro });
+    expect(after.purchase).toMatchObject({ amountMinor: p.amountMinor, currency: "NGN", evidence: "sample", occurredAt: p.occurredAt });
+    expect((await getSummary(scope)).sales.setAside).toBe(0n);
+    expect((await browser.call(createReceipt, { trailId: id })).status).toBe(200);
+    expect(await reconcile(scope)).toEqual([]);
+  });
+
+  it("notices USDC leaving the wallet, and attributes the next funding only to what is left", async () => {
+    const { browser, scope } = await demo(true);
+    const review = async (amountMicro: string) => (await browser.call(quoteFunding, { amountMicro })).data.quote as { feeMicro: string; attributedMicro: string };
+    const start = (amountMicro: string, q: { feeMicro: string; attributedMicro: string }) =>
+      browser.call(startFunding, { amountMicro, expectedFeeMicro: q.feeMicro, expectedAttributedMicro: q.attributedMicro, idempotencyKey: randomUUID() });
+    const { unused } = (await getSummary(scope)).sales;
+    const held = (await getWalletCheck(scope, unused))!;
+    expect(held).toMatchObject({ status: "reconciled", confirmedMicro: unused });
+    const first = await review("20000000");
+    expect(first).toMatchObject({ feeMicro: "700000", attributedMicro: "20700000", balance: { status: "reconciled", reason: null } });
+
+    // $30 leaves without going through TRAZA.
+    expect((await browser.call(transfer, { amountMicro: "30000000" })).data).toEqual({ status: "reconciled" });
+    const left = unused - 30_000_000n;
+    expect((await getSummary(scope)).sales).toMatchObject({ unused: left, withdrawn: 30_000_000n });
+    expect(await getWalletCheck(scope, left)).toMatchObject({ balanceMicro: held.balanceMicro! - 30_000_000n, confirmedMicro: left });
+
+    // What was reviewed earlier no longer holds, so nothing starts.
+    const stale = await start("20000000", first);
+    expect([stale.status, stale.data.error.message]).toEqual([409, expect.stringMatching(/^Only \$8\.\d\d of this can be attributed to your sales now/)]);
+    expect((await getSummary(scope)).sales.reserved).toBe(0n);
+
+    // Reviewed again: only the rest is attributed. The wallet still pays the whole amount.
+    const second = await review("20000000");
+    expect(BigInt(second.attributedMicro)).toBe(left);
+    const started = await start("20000000", second);
+    expect(started.status).toBe(200);
+    await settle(browser, syncFundingRoute, started.data.funding.id, "funding", ["confirmed"]);
+    const bought = await browser.call(purchase, { merchantId: "lumen", amountMinor: "2000" });
+    expect(bought.data.approved).toBe(true);
+    expect((await browser.call(checkWallet)).data).toEqual({ status: "reconciled", reason: null });
+    // The funding's own debit isn't mistaken for another transfer.
+    expect((await getSummary(scope)).sales.withdrawn).toBe(30_000_000n);
+    expect(await reconcile(scope)).toEqual([]);
   });
 
   it("resets to a fresh workspace and takes down its receipts", async () => {

@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BackLink } from "@/components/back-link";
-import { SimulateUndo } from "@/components/card/card-actions";
+import { SimulatePricing, SimulateUndo } from "@/components/card/card-actions";
 import { AttributionBadge, EvidenceBadge, StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader, Panel, PanelHeader, Row, Rows } from "@/components/ui/panel";
@@ -24,6 +24,7 @@ export default async function PurchasePage({ params }: PageProps<"/card/purchase
   const trail = await findTrailByPurchase(scope, p.id);
   const left = p.amountMinor - sumBig(trail?.refunds.map((r) => r.amountMinor) ?? []);
   const canUndo = p.environment === "demo" && p.status === "completed" && left > 0n && !trail?.reversals.length;
+  const canPrice = p.environment === "demo" && p.status === "completed" && p.usdMicro === null && !trail?.reversals.length;
   return (
     <>
       <PageHeader back={<BackLink href="/card">My Card</BackLink>} title={p.merchant} action={<><StatusBadge status={p.status} /><EvidenceBadge status={p.evidence} /></>} />
@@ -32,7 +33,8 @@ export default async function PurchasePage({ params }: PageProps<"/card/purchase
           <PanelHeader title="Purchase" />
           <Rows className="border-t px-5">
             <Row label="Amount" strong>{formatFiat(p.amountMinor, p.currency)}</Row>
-            {p.currency !== "USD" && <Row label="USD equivalent">{p.usdMicro === null ? "Not supplied" : formatUsd(p.usdMicro)}</Row>}
+            {(p.currency !== "USD" || p.usdMicro === null) && <Row label="USD equivalent">{p.usdMicro === null ? "Not supplied" : formatUsd(p.usdMicro)}</Row>}
+            {trail?.pricedLater && <Row label="USD figure received"><Time at={trail.pricedLater.occurredAt} /></Row>}
             {p.exchangeRate && <Row label="Exchange rate">1 {p.currency} = {p.exchangeRate} USD</Row>}
             {p.conversionFeeMicro !== null && <Row label="Conversion fee">{formatUsd(p.conversionFeeMicro)}</Row>}
             {p.conversionSource && <Row label="Rate source">{p.conversionSource}</Row>}
@@ -41,6 +43,7 @@ export default async function PurchasePage({ params }: PageProps<"/card/purchase
           </Rows>
           {canUndo && (
             <div className="flex flex-wrap gap-2 border-t px-5 py-4">
+              {canPrice && <SimulatePricing id={p.id} />}
               <SimulateUndo kind="refund" id={p.id} leftMinor={`${left}`} currency={p.currency} />
               <SimulateUndo kind="void" id={p.id} />
             </div>
@@ -53,7 +56,9 @@ export default async function PurchasePage({ params }: PageProps<"/card/purchase
               <Rows className="border-t px-5">
                 <Row label="Attributed to sales" strong>{formatUsd(trail.netAttributedMicro)}</Row>
                 {trail.netAttributedMicro !== trail.attributedMicro && <Row label="Before refunds">{formatUsd(trail.attributedMicro)}</Row>}
+                {trail.setAsideMicro > 0n && <Row label="Card credit set aside">{formatUsd(trail.setAsideMicro)}</Row>}
               </Rows>
+              {trail.setAsideMicro > 0n && <p className="px-5 pb-4 text-sm text-ink-2">This purchase may have used any of the credit that was on the card, so none of it is attributed to other purchases until the USD figure is known.</p>}
               <div className="border-t px-5 py-4"><Button asChild variant="secondary"><Link href={`/trail/${trail.id}`}>Open Money Trail <ArrowRight aria-hidden /></Link></Button></div>
             </Panel>
           )}

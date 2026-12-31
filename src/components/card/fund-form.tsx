@@ -9,14 +9,22 @@ import { Field } from "@/components/ui/field";
 import { Notice, Panel, Row, Rows } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/tabs";
 import { api, ApiError, errorMessage } from "@/lib/api";
-import type { EvidenceStatus } from "@/lib/evidence";
+import type { BalanceCheckStatus, EvidenceStatus } from "@/lib/evidence";
+import { BALANCE_REASON, type BalanceReason } from "@/lib/labels";
 import { formatUsd, minBig, parseMicro } from "@/lib/money";
 
-type Quote = { creditMicro: string; feeMicro: string; feeDescription: string };
+type Quote = {
+  creditMicro: string;
+  feeMicro: string;
+  feeDescription: string;
+  /** How much of credit and fee together can be attributed to sales, from a check of the wallet made for this review. */
+  attributedMicro: string;
+  balance: { status: BalanceCheckStatus; reason: BalanceReason | null };
+};
 type Funding = { id: string; status: string; creditedMicro: string | null; actualFeeMicro: string | null; failureReason: string | null; evidence: EvidenceStatus };
 const PRESETS = ["25", "50", "100"];
 
-export function FundForm({ walletUsdc, available, isDemo }: { walletUsdc: string; available: string; isDemo: boolean }) {
+export function FundForm({ walletUsdc, isDemo }: { walletUsdc: string | null; isDemo: boolean }) {
   const router = useRouter();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +57,7 @@ export function FundForm({ walletUsdc, available, isDemo }: { walletUsdc: string
     setError(null);
     try {
       const q = (await api<{ quote: Quote }>("/api/card/fundings/quote", { amountMicro: `${amount}` })).quote;
-      if (BigInt(q.creditMicro) + BigInt(q.feeMicro) > BigInt(walletUsdc)) return setError(`You need ${formatUsd(BigInt(q.creditMicro) + BigInt(q.feeMicro))} including the fee, and you have ${formatUsd(walletUsdc)}.`);
+      if (walletUsdc && BigInt(q.creditMicro) + BigInt(q.feeMicro) > BigInt(walletUsdc)) return setError(`You need ${formatUsd(BigInt(q.creditMicro) + BigInt(q.feeMicro))} including the fee, and you have ${formatUsd(walletUsdc)}.`);
       setKey(crypto.randomUUID());
       setQuote(q);
     } catch (e) {
@@ -63,7 +71,7 @@ export function FundForm({ walletUsdc, available, isDemo }: { walletUsdc: string
     setBusy(true);
     setError(null);
     try {
-      setFunding((await api<{ funding: Funding }>("/api/card/fundings", { amountMicro: quote.creditMicro, expectedFeeMicro: quote.feeMicro, idempotencyKey: key, ...(isDemo ? { simulate } : {}) })).funding);
+      setFunding((await api<{ funding: Funding }>("/api/card/fundings", { amountMicro: quote.creditMicro, expectedFeeMicro: quote.feeMicro, expectedAttributedMicro: quote.attributedMicro, idempotencyKey: key, ...(isDemo ? { simulate } : {}) })).funding);
       router.refresh();
     } catch (e) {
       setError(errorMessage(e));
@@ -109,8 +117,11 @@ export function FundForm({ walletUsdc, available, isDemo }: { walletUsdc: string
   }
 
   if (quote) {
-    const total = BigInt(quote.creditMicro) + BigInt(quote.feeMicro);
-    const backed = minBig(BigInt(available), BigInt(quote.creditMicro));
+    const credit = BigInt(quote.creditMicro);
+    const total = credit + BigInt(quote.feeMicro);
+    // The credit is covered before the fee.
+    const backed = minBig(BigInt(quote.attributedMicro), credit);
+    const confirmed = quote.balance.status === "reconciled";
     return (
       <Panel className="p-5 sm:p-6">
         <h2 className="text-lg font-bold">Review card funding</h2>
@@ -121,11 +132,19 @@ export function FundForm({ walletUsdc, available, isDemo }: { walletUsdc: string
           <Row label="Total from your wallet" strong>{formatUsd(total)} USDC</Row>
           <Row label="Estimated card credit" strong>{formatUsd(quote.creditMicro)}</Row>
         </Rows>
-        <p className="mt-3 text-sm text-ink-2">
-          {backed === BigInt(quote.creditMicro)
-            ? "All of this credit will be attributed to your earliest available sale proceeds."
-            : `${formatUsd(backed)} of this credit will be attributed to sale proceeds. The other ${formatUsd(BigInt(quote.creditMicro) - backed)} comes from USDC with no recorded sale.`}
-        </p>
+        {confirmed ? (
+          <p className="mt-3 text-sm text-ink-2">
+            {backed === credit
+              ? "All of this credit will be attributed to your earliest available sale proceeds."
+              : backed === 0n
+                ? "None of this credit will be attributed to your sales. It comes from USDC with no recorded sale."
+                : `${formatUsd(backed)} of this credit will be attributed to sale proceeds. The other ${formatUsd(credit - backed)} comes from USDC with no recorded sale.`}
+          </p>
+        ) : (
+          <Notice tone="warn" className="mt-4">
+            <strong className="font-semibold">None of this credit will be attributed to your sales.</strong> TRAZA can&apos;t confirm that your wallet still holds the proceeds. {quote.balance.reason && BALANCE_REASON[quote.balance.reason]} You can go back and try again later. If you continue, this can&apos;t be attributed afterwards.
+          </Notice>
+        )}
         {isDemo && (
           <fieldset className="mt-4 rounded-control border border-dashed border-line-strong p-3">
             <legend className="px-1 text-[13px] font-semibold text-ink-2">Demo outcome</legend>
@@ -153,7 +172,7 @@ export function FundForm({ walletUsdc, available, isDemo }: { walletUsdc: string
           error={error}
           suffix="USD"
           className="h-14 text-2xl font-bold"
-          hint={`Your wallet has ${formatUsd(walletUsdc)} in USDC. ${formatUsd(available)} of it is attributed to sales.`}
+          hint={`${walletUsdc ? `Your wallet has ${formatUsd(walletUsdc)} in USDC. ` : ""}When you review, TRAZA checks how much can be attributed to your sales.`}
           onChange={(e) => { setText(e.target.value); setError(null); }}
         />
         <div className="mt-4 flex gap-2">

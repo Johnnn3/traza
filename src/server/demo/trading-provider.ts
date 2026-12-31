@@ -81,18 +81,19 @@ export class DemoTradingProvider implements TradingProvider {
     if (!op) return { state: "not_found" };
     const { side, mint, tokenAmount, usdc } = op.payload as Record<"side" | "mint" | "tokenAmount" | "usdc", string>;
     const age = Date.now() - op.submittedAt.getTime();
-    if (age < CONFIRMED_AFTER) return { state: "submitted" };
+    const known = { ref: op.ref, signature: op.ref };
+    if (age < CONFIRMED_AFTER) return { ...known, state: "submitted" };
 
     if (op.outcome === "fail") {
       await settleOnce(op.ref, (tx) => (side === "sell" ? credit(tx, op.walletId, mint, BigInt(tokenAmount)) : credit(tx, op.walletId, USDC, BigInt(usdc))));
-      return { state: "failed", reason: "The simulated transaction failed because the price moved past the slippage limit. Nothing was sold." };
+      return { ...known, state: "failed", reason: "The simulated transaction failed because the price moved past the slippage limit. Nothing was sold." };
     }
-    if (age < FINALIZED_AFTER) return { state: "confirmed", at: after(op.submittedAt, CONFIRMED_AFTER) };
+    if (age < FINALIZED_AFTER) return { ...known, state: "confirmed", at: after(op.submittedAt, CONFIRMED_AFTER) };
 
     // Sales settle 0.01% to 0.30% under the quote, fixed per order, because a quote isn't a result.
     const drift = BigInt(1 + (parseInt(op.ref.slice(-4), 16) % 30));
     const net = side === "sell" ? mulDiv(BigInt(usdc), 10_000n - drift, 10_000n) : BigInt(usdc);
     await settleOnce(op.ref, (tx) => (side === "sell" ? credit(tx, op.walletId, USDC, net) : credit(tx, op.walletId, mint, BigInt(tokenAmount))));
-    return { state: "finalized", at: after(op.submittedAt, FINALIZED_AFTER), netUsdcMicro: net, tokenAmount: BigInt(tokenAmount) };
+    return { ...known, state: "finalized", at: after(op.submittedAt, FINALIZED_AFTER), netUsdcMicro: net, tokenAmount: BigInt(tokenAmount) };
   }
 }

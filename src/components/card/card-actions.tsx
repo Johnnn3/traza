@@ -170,6 +170,25 @@ export function SimulateUndo(props: { kind: "refund"; id: string; leftMinor: str
   );
 }
 
+/** Demo only: plays the provider supplying a USD figure that was missing when the purchase settled. */
+export function SimulatePricing({ id }: { id: string }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="secondary" onClick={() => setOpen(true)}>Simulate USD figure</Button>
+      <ConfirmDialog open={open} onOpenChange={setOpen} title="Supply the missing USD figure?" confirmLabel="Supply figure" onConfirm={async () => {
+        await api(`/api/demo/purchases/${id}/price`);
+        toast("USD figure recorded");
+        router.refresh();
+      }}>
+        <p>This sends the sample exchange rate a card provider might report later. TRAZA then releases the credit it set aside and attributes the purchase as of when it was made.</p>
+      </ConfirmDialog>
+    </>
+  );
+}
+
 export function CardDetailsNote({ isDemo }: { isDemo: boolean }) {
   return (
     <Notice>

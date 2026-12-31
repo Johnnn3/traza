@@ -7,7 +7,7 @@ import { CardVisual } from "@/components/card/card-visual";
 import { FundingList } from "@/components/funding-list";
 import { NotConnected } from "@/components/not-connected";
 import { Button } from "@/components/ui/button";
-import { EmptyState, PageHeader, Panel, Row, Rows } from "@/components/ui/panel";
+import { EmptyState, Notice, PageHeader, Panel, Row, Rows } from "@/components/ui/panel";
 import { Tabs } from "@/components/ui/tabs";
 import { Time } from "@/components/ui/time";
 import { formatUsd } from "@/lib/money";
@@ -44,12 +44,13 @@ export default async function CardPage() {
             <p className="text-[13px] text-ink-3">{isDemo ? "Sample balance" : "Reported by the card provider"}, <Time at={card.balanceAsOf} /></p>
             <Rows className="mt-3 border-t">
               <Row label="Attributed to sales">{formatUsd(attributed)}</Row>
+              {summary.card.setAside > 0n && <Row label="Set aside">{formatUsd(summary.card.setAside)}</Row>}
               <Row label="Currency">{card.currency}</Row>
               <Row label="Status">{card.status === "active" ? "Active" : card.status === "frozen" ? "Frozen" : "Closed"}</Row>
               <Row label="Card number">•••• {card.last4}</Row>
             </Rows>
-            {attributed > card.balanceMicro && (
-              <p className="mb-1 text-[13px] text-ink-2">Attributed credit is higher than your balance because a purchase had no USD figure. It lowered the balance, but TRAZA couldn&apos;t say how much credit it used.</p>
+            {summary.card.setAside > 0n && (
+              <Notice className="mt-3">A purchase had no USD figure, so TRAZA can&apos;t tell how much of your credit it used. The credit that was on the card at the time is set aside until the provider supplies one. Funds you add now aren&apos;t affected.</Notice>
             )}
             <div className="mt-3 space-y-3">
               {cardsProvider(session.environment).canFreeze && card.status !== "closed" && <FreezeButton frozen={card.status === "frozen"} />}
