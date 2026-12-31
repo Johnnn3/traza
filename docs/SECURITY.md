@@ -35,7 +35,7 @@ Private keys, recovery phrases, full card numbers, CVVs and one-time codes. The 
 ## Before going live
 
 1. **Rate limiting by visitor needs a trusted proxy.** Without `TRUST_PROXY=true`, all signed-out visitors share one allowance, so one person could block sign-in for others.
-2. **Database roles.** The app connects as the schema owner, which could disable the triggers. Use a restricted runtime role and a separate migration role.
+2. **Database roles.** By default the app connects as the schema owner, which could disable the triggers. Set up two roles, as described [below](#database-roles).
 3. **No independent review.** The code hasn't had a security audit or penetration test.
 4. **Hardware wallets.** They may be unable to sign in, because TRAZA accepts only a signature over its exact message. See [Supported wallets](ARCHITECTURE.md#supported-wallets). Verification isn't weakened for them.
 5. **Session management.** Users can sign out of the current session only. Wallet changes are noticed by the open page, so a session with no page open lasts until it expires, at most 24 hours.
@@ -44,3 +44,27 @@ Private keys, recovery phrases, full card numbers, CVVs and one-time codes. The 
 8. **Dependencies.** The project uses `embedded-postgres`, a beta release, for development and tests only. Never use it in production.
 9. **Solana RPC.** Verification trusts the RPC you configure. TRAZA checks that it serves mainnet, but a dishonest or compromised one could invent transactions. Use a provider you trust, or compare two.
 10. **Compliance.** Card issuing, identity checks and sanctions screening aren't covered.
+
+## Database roles
+
+Local development uses one role for everything. Production needs two:
+
+| Role | Used by | Can |
+| --- | --- | --- |
+| Migration role | `npm run db:migrate`, only while deploying | Own the tables, triggers and types |
+| Application role | The app and the worker, through `DATABASE_URL` | Read and write rows. It can't change tables, disable triggers or empty a table with `TRUNCATE` |
+
+Run this once, after the first migration, as the migration role. That role needs `CREATEROLE`, or an administrator can run the first statement:
+
+```sql
+CREATE ROLE traza_app LOGIN PASSWORD '<a long random password>'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE;
+GRANT USAGE ON SCHEMA public TO traza_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO traza_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO traza_app;
+-- Covers tables that later migrations add.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO traza_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO traza_app;
+```
+
+Then give `db:migrate` a `DATABASE_URL` with the migration role, and everything else one with `traza_app`. TRAZA doesn't create or check these roles itself.

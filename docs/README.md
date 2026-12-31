@@ -1,6 +1,6 @@
-# TRAZA
+# Installation and demo guide
 
-TRAZA connects Solana token sales to card purchases. Its Money Trail records each sale's net USDC proceeds, attributes them to card funding and purchases, and turns the result into a receipt people can share. Every event says where its evidence comes from.
+How to install, configure, test and explore TRAZA. For what it is and why, see the [project README](../README.md).
 
 Phase 1 runs end to end in a **Demo** environment with sample data, and only Demo is switched on by default. Wallet sign-in is real but belongs to Live, so it appears once you enable Live. Live trading and cards aren't connected: they need Vibed's private APIs.
 
@@ -57,7 +57,7 @@ Without any of these, unfinished operations move on only while someone has the a
 
 ## Database
 
-- `npm run db:migrate` applies the migrations in `drizzle/`.
+- `npm run db:migrate` applies the migrations in `drizzle/`, in order. A complete database has 29 tables. In production, run it with a separate role: see [Database roles](SECURITY.md#database-roles).
 - `npm run db:generate` creates a migration after you change `src/server/db/schema.ts`.
 - `npm run db:seed` writes to the Demo environment only. Demo visitors get their own workspace, so the app works without it.
 
@@ -71,7 +71,7 @@ npm run build
 npm run test:e2e      # needs `npm start` running, and Chrome or Edge installed
 ```
 
-Add `-- --shots <folder>` to `test:e2e` to save screenshots. To include wallet sign-in, start a second server with `ENABLED_ENVIRONMENTS=demo,live`, `PORT=3001` and `APP_URL=http://localhost:3001`, and set `E2E_LIVE_URL=http://localhost:3001`. Otherwise that part is skipped, and the output says so.
+Add `-- --shots out/shots` to `test:e2e` to save screenshots. Git ignores the `out` folder. To include wallet sign-in, start a second server with `ENABLED_ENVIRONMENTS=demo,live`, `PORT=3001` and `APP_URL=http://localhost:3001`, and set `E2E_LIVE_URL=http://localhost:3001`. Otherwise that part is skipped, and the output says so.
 
 On Windows, if Vitest says it "failed to find the current suite", the terminal is in a folder with a lower-case drive letter. Run `cd D:\TRAZA` with a capital letter and try again.
 

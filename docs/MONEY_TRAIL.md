@@ -52,9 +52,18 @@ A provider's word isn't enough in Live. TRAZA reads the finalized transaction fr
 | `incomplete` | Solana's answer lacks something needed | Asked again |
 | `unavailable` | Solana couldn't be asked, or doesn't have it yet | Asked again |
 
-To be verified, a transaction must have succeeded and be finalized. The wallet must have signed it. It must contain an instruction on the list in `src/server/solana/programs.ts` (Jupiter, Raydium, Orca, Meteora), and the transfers inside that instruction must take the token from the wallet's own accounts and bring USDC back to them. What the wallet's balances show must match those transfers. Any other USDC movement in the transaction is refused, not netted off. Proceeds are the wallet's net USDC change.
+To be verified, a transaction must have succeeded and be finalized. The wallet must have signed it. It must contain a swap instruction from the list below, and the transfers inside that instruction must take the token from the wallet's own accounts and bring USDC back to them. What the wallet's balances show must match those transfers. Any other USDC movement in the transaction is refused, not netted off. Proceeds are the wallet's net USDC change.
 
-Multi-hop routes, wrapped SOL, Token-2022, accounts created or closed in the transaction, and version 0 and 1 transactions are handled. **A venue that isn't on the list can't be verified**, so a real sale there is recorded without attribution. The rules were tried on 158 real mainnet transactions, and the tests use fixtures derived from real ones with their addresses replaced.
+| Exchange | Covered |
+| --- | --- |
+| Jupiter | Aggregator v6 routes. The two exact-output routes added with `route_v2` aren't covered |
+| Raydium | AMM v4, CPMM and CLMM pools. Swaps sent through its router count when they reach one of these pools |
+| Orca | Whirlpools |
+| Meteora | DLMM, DAMM v1 and DAMM v2 |
+
+The exact programs and instructions are in `src/server/solana/programs.ts`. **Any other venue can't be verified**, so a real sale there is recorded without attribution.
+
+Multi-hop routes, wrapped SOL, Token-2022, and accounts created or closed in the transaction are handled. So are all three transaction formats: legacy, version 0 with address lookup tables, and version 1. A newer format is reported as `incomplete`, never guessed at. The rules were tried on 158 real mainnet transactions, and the tests use fixtures derived from real ones with their addresses replaced.
 
 ## Wallet balance checks
 
